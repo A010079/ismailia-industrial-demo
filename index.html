@@ -4016,8 +4016,22 @@ const store = {
     return temp;
   },
 
-  async resetPassword() {
-    throw new Error('إعادة التعيين بالبريد محتاجة خدمة بريد من السيرفر. دلوقتي مكتب التوجيه بيولّد كلمة مرور مؤقتة من صفحة الحسابات.');
+  // نسيت كلمة السر — وضع محلي: مفيش كود بريد، الحساب المسجّل بس هو اللي بيقبل التعيين
+  async resetPassword(identifier, newPassword) {
+    const key = String(identifier || '').trim().toLowerCase();
+    if (!key || !key.includes('@')) throw new Error('اكتب البريد الإلكتروني المسجّل');
+    const u = _db.users.find((x) => (x.email || '').toLowerCase() === key);
+    if (!u) throw new Error('البريد ده مش مسجّل عندنا — راجع البريد أو كلّم مسؤول النظام');
+    if (!u.active) throw new Error('الحساب موقوف — كلّم مكتب التوجيه');
+    if (!newPassword || String(newPassword).length < 8) throw new Error('كلمة المرور الجديدة ٨ أحرف على الأقل');
+    if (!cryptoAvailable()) throw new Error('تشفير كلمات المرور محتاج اتصال آمن (https).');
+    u.password_hash = await hashPassword(newPassword);
+    u.must_change_password = false;
+    u.failed_attempts = 0;
+    u.locked_until = null;
+    await save();
+    this.audit('reset_password', 'user', u.id, u.email + ' (نسيت كلمة السر)');
+    return true;
   },
 
   async updateUser(id, patch) {
@@ -6215,6 +6229,11 @@ function adminAudit(ctx) {
       <div class="crumb"><a href="#/">الرئيسية</a> / الإدارة / سجل العمليات</div>
       <h1>سجل العمليات</h1><p class="muted">آخر ${rows.length} عملية: مين دخل، ومين أضاف أو عدّل.</p>
     </div></div>
+    <div class="flash warn no-print" style="line-height:1.9">
+      <b>حدود السجل:</b> السجل ده شغال في النسخة المحلية (المتصفح). لما الموقع ينتقل لـ Firebase،
+      الكتابة في السجل من المتصفح مقفولة بقواعد الأمان، ولازم دالة على السيرفر (Cloud Function) تسجّل العمليات —
+      يعني قبل ما الدالة دي تتعمل، السجل مش موثوق في نسخة السحابة. متعتمدش عليه كإثبات رسمي لحد ساعتها.
+    </div>
     <div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl">
       <thead><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th><th>التفاصيل</th></tr></thead>
       <tbody>${rows.map((r) => `<tr><td class="muted" dir="ltr" style="text-align:right">${esc((r.created_at || '').slice(0, 16).replace('T', ' '))}</td>
@@ -6521,9 +6540,18 @@ function loginView() {
           <button class="btn btn-primary" type="submit">دخول</button>
           <div class="hint" style="margin-top:10px;text-align:center"><a href="#" id="forgot-pw">نسيت كلمة المرور؟</a></div>
           <div id="forgot-box" style="display:none;margin-top:10px">
-            <div class="field"><label for="forgot-email">بريدك الإلكتروني</label>
-              <input id="forgot-email" type="email" dir="ltr" placeholder="name@ismailia-industrial.edu.eg"></div>
-            <button class="btn" type="button" id="forgot-send">ابعتلي لينك إعادة التعيين</button>
+            <div class="field"><label for="forgot-email">البريد المسجّل</label>
+              <input id="forgot-email" type="email" dir="ltr" autocomplete="username" placeholder="name@example.com"></div>
+            <div class="field"><label for="forgot-new">كلمة المرور الجديدة (٨ أحرف على الأقل)</label>
+              <input id="forgot-new" type="password" dir="ltr" autocomplete="new-password" minlength="8"></div>
+            <div class="field"><label for="forgot-new2">تأكيد كلمة المرور</label>
+              <input id="forgot-new2" type="password" dir="ltr" autocomplete="new-password" minlength="8"></div>
+            <button class="btn" type="button" id="forgot-send">تعيين كلمة السر والدخول</button>
+            <p class="hint" style="margin-top:8px;line-height:1.8">
+              في الوضع المحلي مفيش كود بيتابعت على البريد: أي حد قاعد على المتصفح ده يقدر يعيّن كلمة سر جديدة
+              لأي بريد مسجّل. لما ننتقل لـ Firebase، بيتابعت لينك إعادة تعيين على البريد نفسه ومحدش يقدر يغيّر
+              كلمة السر من غيره.
+            </p>
           </div>
         </form>
         <div class="hint" style="margin-top:14px;text-align:center;line-height:1.8">
@@ -6545,9 +6573,20 @@ function loginView() {
   const forgotSend = app.querySelector('#forgot-send');
   if (forgotSend) forgotSend.addEventListener('click', async () => {
     const out = app.querySelector('#login-error');
+    const email = String(app.querySelector('#forgot-email').value || '').trim();
+    const pw = app.querySelector('#forgot-new').value;
+    const pw2 = app.querySelector('#forgot-new2').value;
+    if (pw !== pw2) {
+      out.innerHTML = '<div class="flash bad">كلمتا المرور غير متطابقتين</div>';
+      return;
+    }
     try {
-      await store.resetPassword(app.querySelector('#forgot-email').value);
-      out.innerHTML = '<div class="flash">لو البريد مسجّل عندنا، هيوصلك لينك إعادة تعيين كلمة السر. راجع الوارد والـSpam.</div>';
+      await store.resetPassword(email, pw);
+      out.innerHTML = '<div class="flash">تم تعيين كلمة السر. سجّل دخول بالبريد وكلمة السر الجديدة.</div>';
+      app.querySelector('#forgot-box').style.display = 'none';
+      app.querySelector('#email').value = email;
+      app.querySelector('#password').value = '';
+      app.querySelector('#password').focus();
     } catch (err) {
       out.innerHTML = `<div class="flash bad">${esc(err.message)}</div>`;
     }
