@@ -3371,9 +3371,10 @@ function build() {
       specialty_id: elecSpec,
       subject: 'فني تركيبات كهربية',
       role_label: t.role,
-      // المسار مشتق من مؤهل المدرس في البيان: مدرس عملي → عملي، مدرس علمي → علمي، علمي وعملي → الاتنين
+      // مسار المدرس من مؤهله في البيان:
+      // تربية أو بكالوريوس هندسة → علمي · دراسات تكميلية → عملي · «علمي وعملي» → تعليم صناعي
       track: /عملي/.test(t.role) && !/علمي/.test(t.role) ? 'practical'
-        : (/علمي/.test(t.role) && !/عملي/.test(t.role) ? 'science' : 'both'),
+        : (/علمي/.test(t.role) && !/عملي/.test(t.role) ? 'science' : 'industrial'),
       supervisors: t.supervisors,
       phone: '', notes: '',
       active: true, demo: false,
@@ -3480,10 +3481,12 @@ function trackList(v) {
   return [v];
 }
 
+const TRACKS = ['science', 'practical', 'industrial'];
+
 function tracksOf(data) {
-  const list = trackList(data.tracks || data.track).filter((x) => x === 'science' || x === 'practical' || x === 'both');
-  if (list.includes('both')) return ['science', 'practical'];
-  return [...new Set(list)];
+  const list = trackList(data.tracks || data.track).filter((x) => TRACKS.includes(x) || x === 'both');
+  if (list.includes('both')) return TRACKS.slice();     // الشكل القديم: «both» = التلاتة
+  return TRACKS.filter((t) => list.includes(t));
 }
 
 function trackCode(list) {
@@ -3944,11 +3947,11 @@ const store = {
   },
 
   // المسار: الموجه بيشوف ويتابع مدرسين مساره بس (تعليم صناعي = الاتنين)
+  // المسارات: علمي / عملي / تعليم صناعي — الموجه بيشوف المسارات المحددة له بس
   trackAllows(track, teacherTrack) {
     const list = trackList(track);
-    if (!list.length) return true;         // مش موجه أو مسار غير محدد
-    if (list.includes('both')) return true;
-    if (!teacherTrack || teacherTrack === 'both') return true;
+    if (!list.length) return true;          // مش موجه أو تغطية غير محددة
+    if (list.includes('both')) return true; // الشكل القديم: الاتنين = كل حاجة
     return list.includes(teacherTrack);
   },
 
@@ -4232,12 +4235,11 @@ const store = {
 /* ------------------------------------------------------------------ مساعدات */
 const trackLabel = (u) => {
   const list = Array.isArray(u && u.tracks) ? u.tracks : (u && u.track ? [u.track] : []);
-  const hasSci = list.includes('science') || list.includes('both');
-  const hasPrac = list.includes('practical') || list.includes('both');
-  if (hasSci && hasPrac) return 'العلمي والعملي';
-  if (hasSci) return 'العلمي';
-  if (hasPrac) return 'العملي';
-  return 'غير محدد';
+  const names = [];
+  if (list.includes('science') || list.includes('both')) names.push('العلمي');
+  if (list.includes('practical') || list.includes('both')) names.push('العملي');
+  if (list.includes('industrial') || list.includes('both')) names.push('تعليم صناعي');
+  return names.length ? names.join(' + ') : 'غير محدد';
 };
 
 const scopeLabel = (u) => {
@@ -5743,6 +5745,7 @@ function roster(ctx) {
 
 
 
+
 /* ------------------------------------------------------------ الحسابات */
 function adminUsers(ctx) {
   const { user } = ctx;
@@ -5813,14 +5816,19 @@ function adminUsers(ctx) {
       <div class="field" style="margin-bottom:12px"><label>التخصص (للموجه)</label>
         <select name="specialty_id"><option value="">—</option>
           ${specs.map((s) => `<option value="${s.id}" ${u && u.specialty_id === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
-      <div class="field" style="margin-bottom:12px"><label>مسار الموجه (للموجه — اختر مسار أو أكتر)</label>
-        <div style="display:flex;gap:16px;flex-wrap:wrap;padding:6px 0">
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-            <input type="checkbox" name="track" value="science" ${u && (u.tracks || [u.track]).includes('science') ? 'checked' : ''}> المسار العلمي (مؤهل تربية)</label>
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-            <input type="checkbox" name="track" value="practical" ${u && (u.tracks || [u.track]).includes('practical') ? 'checked' : ''}> المسار العملي (دراسات تكميلية)</label>
+      <div class="field" style="margin-bottom:12px"><label>الشخص من هيئة التوجيه (للموجه)</label>
+        <select name="guidance_name" id="guidance-pick">
+          <option value="">— مش من هيئة التوجيه / اختيار يدوي —</option>
+          ${GUIDANCE.map((g) => `<option value="${esc(g.name)}" data-role="${esc(g.role)}" ${u && u.guidance_name === g.name ? 'selected' : ''}>${esc(g.name)} — ${esc(g.role)}</option>`).join('')}
+        </select>
+        <span class="hint">لو اخترت واحد من الخمسة، الاسم والتغطية بيتظبطوا تلقائيًا (وتقدر تعدّلهم).</span></div>
+      <div class="field" style="margin-bottom:12px"><label>تغطية الموجه (اختر مسار أو أكتر)</label>
+        <div style="display:flex;gap:18px;flex-wrap:wrap;padding:6px 0">
+          ${[['science', 'علمي (تربية وهندسة)'], ['practical', 'عملي (دراسات تكميلية)'], ['industrial', 'تعليم صناعي (علمي وعملي)']]
+            .map(([k, lab]) => `<label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+              <input type="checkbox" name="track" value="${k}" ${u && (u.tracks || [u.track]).includes(k) ? 'checked' : ''}> ${lab}</label>`).join('')}
         </div>
-        <span class="hint">لو محددتش ولا واحد، الحساب مش هيتقبل. اللي بيختار الاتنين = تعليم صناعي. الموجه بيشوف ويسجّل لمدرسين المسارات المحددة بس.</span></div>
+        <span class="hint">علاء وغريب: علمي + تعليم صناعي · محمود وسحر وأحمد: عملي + تعليم صناعي. لو مفيش ولا واحد محدد، الحساب مش هيتقبل.</span></div>
       <div class="field" style="margin-bottom:12px"><label>الإدارة التعليمية (للموجه — اختياري)</label>
         <select name="administration_id"><option value="">كل الإدارات (تخصصه فقط)</option>
           ${admins.map((a) => `<option value="${a.id}" ${u && u.administration_id === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
@@ -5838,6 +5846,22 @@ function adminUsers(ctx) {
     html,
     mount(root) {
       const open = (u) => modal(u ? 'تعديل حساب' : 'حساب جديد', userForm(u), (body, close) => {
+        const pick = body.querySelector('#guidance-pick');
+        if (pick) pick.addEventListener('change', () => {
+          const opt = pick.options[pick.selectedIndex];
+          const name = opt.value;
+          const role = opt.dataset.role || '';
+          const nameInput = body.querySelector('input[name=full_name]');
+          if (name && nameInput) nameInput.value = name;
+          const boxes = [...body.querySelectorAll('input[name=track]')];
+          boxes.forEach((b) => { b.checked = false; });
+          if (!name) return;
+          // التغطية الافتراضية لكل واحد من الخمسة (قابلة للتعديل)
+          const ILMI = ['علاء حسن فريد محمد', 'غريب محمد اسماعيل'];
+          const tick = (v) => { const b = boxes.find((x) => x.value === v); if (b) b.checked = true; };
+          if (ILMI.includes(name)) { tick('science'); tick('industrial'); }
+          else { tick('practical'); tick('industrial'); }
+        });
         body.querySelector('#f-user').addEventListener('submit', async (e) => {
           e.preventDefault();
           const fd = new FormData(e.target);
@@ -5848,6 +5872,8 @@ function adminUsers(ctx) {
                 specialty_id: fd.get('specialty_id') || null, school_id: fd.get('school_id') || null,
                 administration_id: fd.get('administration_id') || null,
                 tracks: fd.getAll('track'),
+                guidance_name: fd.get('guidance_name') || null,
+                guidance_name: fd.get('guidance_name') || null,
                 active: fd.get('active') === '1',
               };
               if (fd.get('password')) patch.password = fd.get('password');
