@@ -4039,22 +4039,23 @@ const store = {
     return temp;
   },
 
-  // نسيت كلمة السر — وضع محلي: مفيش كود بريد، الحساب المسجّل بس هو اللي بيقبل التعيين
-  async resetPassword(identifier, newPassword) {
-    const key = String(identifier || '').trim().toLowerCase();
-    if (!key || !key.includes('@')) throw new Error('اكتب البريد الإلكتروني المسجّل');
-    const u = _db.users.find((x) => (x.email || '').toLowerCase() === key);
-    if (!u) throw new Error('البريد ده مش مسجّل عندنا — راجع البريد أو كلّم مسؤول النظام');
-    if (!u.active) throw new Error('الحساب موقوف — كلّم مكتب التوجيه');
-    if (!newPassword || String(newPassword).length < 8) throw new Error('كلمة المرور الجديدة ٨ أحرف على الأقل');
-    if (!cryptoAvailable()) throw new Error('تشفير كلمات المرور محتاج اتصال آمن (https).');
-    u.password_hash = await hashPassword(newPassword);
-    u.must_change_password = false;
+  // مفيش إعادة تعيين ذاتية: اللي بينسى كلمة السر بيكلّم مسؤول النظام
+  async resetPassword() {
+    throw new Error('إعادة التعيين الذاتية مقفولة — كلّم مسؤول النظام وهو بيعيّن لك كلمة سر مؤقتة تغيّرها أول دخول.');
+  },
+
+  async adminResetPassword(id) {
+    if (!_me || _me.role !== 'super_admin') throw new Error('إعادة تعيين كلمة السر من صلاحية مسؤول النظام فقط');
+    const u = this.find('users', id);
+    if (!u) throw new Error('الحساب غير موجود');
+    const temp = tempPassword();
+    u.password_hash = await hashPassword(temp);
+    u.must_change_password = true;
     u.failed_attempts = 0;
     u.locked_until = null;
     await save();
-    this.audit('reset_password', 'user', u.id, u.email + ' (نسيت كلمة السر)');
-    return true;
+    this.audit('reset_password', 'user', u.id, `${u.email} — كلمة سر مؤقتة`);
+    return temp;
   },
 
   async updateUser(id, patch) {
@@ -6575,17 +6576,10 @@ function loginView() {
           <button class="btn btn-primary" type="submit">دخول</button>
           <div class="hint" style="margin-top:10px;text-align:center"><a href="#" id="forgot-pw">نسيت كلمة المرور؟</a></div>
           <div id="forgot-box" style="display:none;margin-top:10px">
-            <div class="field"><label for="forgot-email">البريد المسجّل</label>
-              <input id="forgot-email" type="email" dir="ltr" autocomplete="username" placeholder="name@example.com"></div>
-            <div class="field"><label for="forgot-new">كلمة المرور الجديدة (٨ أحرف على الأقل)</label>
-              <input id="forgot-new" type="password" dir="ltr" autocomplete="new-password" minlength="8"></div>
-            <div class="field"><label for="forgot-new2">تأكيد كلمة المرور</label>
-              <input id="forgot-new2" type="password" dir="ltr" autocomplete="new-password" minlength="8"></div>
-            <button class="btn" type="button" id="forgot-send">تعيين كلمة السر والدخول</button>
-            <p class="hint" style="margin-top:8px;line-height:1.8">
-              في الوضع المحلي مفيش كود بيتابعت على البريد: أي حد قاعد على المتصفح ده يقدر يعيّن كلمة سر جديدة
-              لأي بريد مسجّل. لما ننتقل لـ Firebase، بيتابعت لينك إعادة تعيين على البريد نفسه ومحدش يقدر يغيّر
-              كلمة السر من غيره.
+            <p class="hint" style="line-height:1.9;margin:0">
+              إعادة تعيين كلمة السر بتتم عن طريق <b>مسؤول النظام</b>.<br>
+              كلّمه وهو بيعيّن لك كلمة سر مؤقتة من صفحة «الحسابات والصلاحيات»، وتغيّرها أول ما تدخل.
+              مفيش إعادة تعيين من الشاشة دي.
             </p>
           </div>
         </form>
@@ -6602,31 +6596,7 @@ function loginView() {
     e.preventDefault();
     const box = app.querySelector('#forgot-box');
     box.style.display = box.style.display === 'none' ? 'block' : 'none';
-    const typed = app.querySelector('#email').value;
-    if (typed) app.querySelector('#forgot-email').value = typed;
   });
-  const forgotSend = app.querySelector('#forgot-send');
-  if (forgotSend) forgotSend.addEventListener('click', async () => {
-    const out = app.querySelector('#login-error');
-    const email = String(app.querySelector('#forgot-email').value || '').trim();
-    const pw = app.querySelector('#forgot-new').value;
-    const pw2 = app.querySelector('#forgot-new2').value;
-    if (pw !== pw2) {
-      out.innerHTML = '<div class="flash bad">كلمتا المرور غير متطابقتين</div>';
-      return;
-    }
-    try {
-      await store.resetPassword(email, pw);
-      out.innerHTML = '<div class="flash">تم تعيين كلمة السر. سجّل دخول بالبريد وكلمة السر الجديدة.</div>';
-      app.querySelector('#forgot-box').style.display = 'none';
-      app.querySelector('#email').value = email;
-      app.querySelector('#password').value = '';
-      app.querySelector('#password').focus();
-    } catch (err) {
-      out.innerHTML = `<div class="flash bad">${esc(err.message)}</div>`;
-    }
-  });
-
   app.querySelector('#f-login').addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
