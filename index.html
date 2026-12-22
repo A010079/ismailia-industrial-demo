@@ -3371,6 +3371,9 @@ function build() {
       specialty_id: elecSpec,
       subject: 'فني تركيبات كهربية',
       role_label: t.role,
+      // المسار مشتق من مؤهل المدرس في البيان: مدرس عملي → عملي، مدرس علمي → علمي، علمي وعملي → الاتنين
+      track: /عملي/.test(t.role) && !/علمي/.test(t.role) ? 'practical'
+        : (/علمي/.test(t.role) && !/عملي/.test(t.role) ? 'science' : 'both'),
       supervisors: t.supervisors,
       phone: '', notes: '',
       active: true, demo: false,
@@ -3839,6 +3842,7 @@ const store = {
       throw new Error('المتابعة المكتملة لازم يكون معاها صورة توقيع الدفتر');
     }
     const t = this.teacher(payload.teacher_id);
+    this.assertTrackAllowed(t);
     if (file) this.assertSignatureUnique(file.hash);
     const criteria = this.criteria();
     const ans = answersOf(criteria, payload);
@@ -3881,6 +3885,7 @@ const store = {
   async updateVisit(id, payload, file, supSig) {
     const v = this.find('visits', id);
     if (!v) throw new Error('المتابعة غير موجودة');
+    this.assertTrackAllowed(this.teacher(payload.teacher_id || v.teacher_id));
     if (file) this.assertSignatureUnique(file.hash, id);
     const criteria = this.criteria();
     const ans = answersOf(criteria, payload);
@@ -3916,6 +3921,22 @@ const store = {
     await save();
     this.audit('update_visit', 'visit', v.id, '');
     return v;
+  },
+
+  // المسار: الموجه بيشوف ويتابع مدرسين مساره بس (تعليم صناعي = الاتنين)
+  trackAllows(track, teacherTrack) {
+    if (!track) return true;               // مش موجه أو مسار غير محدد
+    if (track === 'both') return true;
+    if (!teacherTrack || teacherTrack === 'both') return true;
+    return track === teacherTrack;
+  },
+
+  assertTrackAllowed(t) {
+    if (!t || !_me || _me.role !== 'supervisor') return true;
+    if (!this.trackAllows(_me.track, t.track)) {
+      throw new Error('المدرس ده مش في مسارك — الموجه يتابع مدرسين مساره بس');
+    }
+    return true;
   },
 
   // بصمة الصورة: وثيقة واحدة لكل بصمة → بحث بقراءة واحدة
@@ -3985,6 +4006,7 @@ const store = {
       throw new Error('البريد مستخدم بالفعل');
     }
     if (data.role === 'supervisor' && !data.specialty_id) throw new Error('اختر تخصص الموجه');
+    if (data.role === 'supervisor' && !data.track) throw new Error('اختر مسار الموجه (علمي / عملي / الاتنين)');
     if (!cryptoAvailable()) throw new Error('تشفير كلمات المرور محتاج اتصال آمن (https).');
     const row = {
       id: nextId('users'), email, username: data.username || email.split('@')[0],
@@ -3992,6 +4014,7 @@ const store = {
       specialty_id: data.specialty_id ? Number(data.specialty_id) : null,
       school_id: data.school_id ? Number(data.school_id) : null,
       administration_id: data.administration_id ? Number(data.administration_id) : null,
+      track: data.track || null,
       phone: data.phone || '', active: true, must_change_password: true,
       failed_attempts: 0, locked_until: null,
       created_at: new Date().toISOString(), last_login: null,
@@ -4197,11 +4220,13 @@ const inAdmin = (user, schoolId) => {
   return !!sc && String(sc.administration_id) === String(user.administration_id);
 };
 
+const trackOfTeacher = (teacherId) => (store.teacher(teacherId) || {}).track || 'both';
+
 function visibleVisits(user, filters = {}) {
   const all = store.visits(filters);
   if (canViewAll(user)) return all;
   if (user.role === 'supervisor') return all
-    .filter((v) => String(v.specialty_id) === String(user.specialty_id))
+    .filter((v) => store.trackAllows(user.track, trackOfTeacher(v.teacher_id)))
     .filter((v) => inAdmin(user, v.school_id));
   if (user.role === 'school') return all.filter((v) => String(v.school_id) === String(user.school_id));
   return [];
@@ -4211,7 +4236,7 @@ function visibleTeachers(user, opts = {}) {
   const rows = store.teachers(opts);
   if (canViewAll(user)) return rows;
   if (user.role === 'supervisor') {
-    const base = rows.filter((t) => String(t.specialty_id) === String(user.specialty_id));
+    const base = rows.filter((t) => store.trackAllows(user.track, t.track));
     return opts.all ? base : base.filter((t) => inAdmin(user, t.school_id));
   }
   if (user.role === 'school') return rows.filter((t) => String(t.school_id) === String(user.school_id));
@@ -4384,7 +4409,7 @@ function schools(ctx) {
     <div class="grow">
       <div class="crumb"><a href="#/">الرئيسية</a> / المدارس</div>
       <h1>المدارس والمدرسون</h1>
-      <p class="muted">${rows.length} مدرسة معروضة${user.role === 'supervisor' ? ` — عمود «مدرسو تخصصك» لمدرسي ${esc(user.specialty_name)}` : ''}.</p>
+      <p class="muted">${rows.length} مدرسة معروضة${user.role === 'supervisor' ? ` — عمود «مدرسو مسارك» لمدرسي مسار ${esc(user.track === 'science' ? 'العلمي' : user.track === 'practical' ? 'العملي' : 'العلمي والعملي')}` : ''}.</p>
     </div>
   </div>
   <div class="card">
@@ -4400,10 +4425,10 @@ function schools(ctx) {
     <div class="card-b tight">
       ${rows.length ? `<div class="tbl-wrap"><table class="tbl">
         <thead><tr><th>المدرسة</th><th>الإدارة</th><th class="num">مدرسون</th>
-          ${user.role === 'supervisor' ? '<th class="num">مدرسو تخصصك</th>' : ''}
+          ${user.role === 'supervisor' ? '<th class="num">مدرسو مسارك</th>' : ''}
           <th class="num">متابعات</th><th>آخر متابعة</th><th></th></tr></thead>
         <tbody>${rows.map((s) => {
-          const mine = allTeachers.filter((t) => t.school_id === s.id && String(t.specialty_id) === String(user.specialty_id)
+          const mine = allTeachers.filter((t) => t.school_id === s.id && store.trackAllows(user.track, t.track)
             && (!user.administration_id || String(s.administration_id) === String(user.administration_id))).length;
           const vs = visibleVisits(user, { school: s.id });
           const last = vs[0] ? vs[0].visit_date : null;
@@ -4561,7 +4586,7 @@ function teacher(ctx) {
   const required = requiredPerTerm(store);
   const termCount = visitsInTerm(visits, t.id, term);
   const tstat = statusOf(termCount, required);
-  const canVisit = user.role !== 'school' && (canViewAll(user) || String(t.specialty_id) === String(user.specialty_id));
+  const canVisit = user.role !== 'school' && (canViewAll(user) || store.trackAllows(user.track, t.track));
   const html = `
   <div class="page-head">
     <div class="grow">
@@ -4651,7 +4676,7 @@ function visits(ctx) {
     <div class="grow">
       <div class="crumb"><a href="#/">الرئيسية</a> / المتابعات</div>
       <h1>المتابعات الفنية</h1>
-      <p class="muted">${rows.length} متابعة معروضة${user.role === 'supervisor' ? ` — في تخصص ${esc(user.specialty_name)} فقط` : ''}.</p>
+      <p class="muted">${rows.length} متابعة معروضة${user.role === 'supervisor' ? ` — في مسار ${esc(user.track === 'science' ? 'العلمي' : user.track === 'practical' ? 'العملي' : 'العلمي والعملي')} فقط` : ''}.</p>
     </div>
   </div>
   <div class="card">
@@ -4721,8 +4746,8 @@ async function visitForm(ctx) {
   const teacherId = visit ? visit.teacher_id : ctx.query.teacher;
   const t = store.teacher(teacherId);
   if (!t) return { html: `<div class="empty"><b>اختر مدرسًا أولًا</b><a href="#/schools">المدارس</a></div>` };
-  if (user.role === 'supervisor' && String(t.specialty_id) !== String(user.specialty_id)) {
-    return { html: `<div class="card"><div class="card-b"><div class="empty"><b>خارج تخصصك</b>الموجه يتابع مدرسين تخصصه فقط.</div></div></div>` };
+  if (user.role === 'supervisor' && !store.trackAllows(user.track, t.track)) {
+    return { html: `<div class="card"><div class="card-b"><div class="empty"><b>خارج مسارك</b>الموجه يتابع مدرسين مساره بس — المدرس ده في المسار ${t.track === 'science' ? 'العلمي' : 'العملي'}.</div></div></div>` };
   }
   if (isEdit && !canEditVisit(user, visit)) {
     return { html: `<div class="card"><div class="card-b"><div class="empty"><b>لا يمكنك تعديل هذه المتابعة</b></div></div></div>` };
@@ -5707,12 +5732,13 @@ function adminUsers(ctx) {
   <div class="card">
     <div class="card-h"><h2>الحسابات</h2><div class="grow"></div><span class="pill">${users.length}</span></div>
     <div class="card-b tight"><div class="tbl-wrap"><table class="tbl">
-      <thead><tr><th>الاسم</th><th>البريد</th><th>الدور</th><th>التخصص / المدرسة</th><th class="num">متابعات</th><th>آخر دخول</th><th>الحالة</th><th></th></tr></thead>
+      <thead><tr><th>الاسم</th><th>البريد</th><th>الدور</th><th>التخصص / المدرسة</th><th>المسار</th><th class="num">متابعات</th><th>آخر دخول</th><th>الحالة</th><th></th></tr></thead>
       <tbody>${users.map((u) => `<tr>
         <td><b>${esc(u.full_name)}</b>${u.must_change_password ? '<span class="tbl-sub">لم يغيّر كلمة السر بعد</span>' : ''}</td>
         <td dir="ltr" style="text-align:right"><code>${esc(u.email)}</code></td>
         <td>${esc(ROLE_LABELS[u.role] || u.role)}</td>
         <td class="muted">${esc(u.specialty_name || u.school_name || '—')}</td>
+        <td>${u.role === 'supervisor' ? (u.track ? `<span class="badge ${u.track === 'science' ? 'g-none' : u.track === 'practical' ? 'draft' : 'done'}">${u.track === 'science' ? 'علمي' : u.track === 'practical' ? 'عملي' : 'الاتنين'}</span>` : '<span class="badge g-w">غير محدد</span>') : '—'}</td>
         <td class="num">${u.visits_count}</td>
         <td class="muted">${u.last_login ? u.last_login.slice(0, 16).replace('T', ' ') : '—'}</td>
         <td>${u.active ? '<span class="badge done">نشط</span>' : '<span class="badge g-none">موقوف</span>'}</td>
@@ -5729,7 +5755,7 @@ function adminUsers(ctx) {
         <tr><td>مدير مكتب التوجيه</td><td>كل المدارس والتخصصات</td><td>نعم</td><td>إنشاء وتعديل وحذف</td><td>لا</td></tr>
         <tr><td>مدير عام التعليم الفني</td><td>كل المدارس والتخصصات</td><td>نعم</td><td>إنشاء وتعديل</td><td>لا</td></tr>
         <tr><td>مدير عام التعليم الصناعي</td><td>كل المدارس والتخصصات</td><td>لا</td><td>عرض فقط — بالاسم والوقت والتوقيع</td><td>لا</td></tr>
-        <tr><td>موجه فني</td><td>تخصصه (+ إدارته لو محددة)</td><td>مدرسين في تخصصه</td><td>متابعاته فقط</td><td>لا</td></tr>
+        <tr><td>موجه فني</td><td>مسار مساره (علمي/عملي) + إدارته لو محددة</td><td>مدرسين في تخصصه</td><td>متابعاته فقط</td><td>لا</td></tr>
         <tr><td>مدير مدرسة</td><td>مدرسته فقط</td><td>لا</td><td>عرض فقط</td><td>لا</td></tr>
       </tbody>
     </table></div></div>
@@ -5748,6 +5774,12 @@ function adminUsers(ctx) {
       <div class="field" style="margin-bottom:12px"><label>التخصص (للموجه)</label>
         <select name="specialty_id"><option value="">—</option>
           ${specs.map((s) => `<option value="${s.id}" ${u && u.specialty_id === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
+      <div class="field" style="margin-bottom:12px"><label>مسار الموجه (للموجه)</label>
+        <select name="track"><option value="">— اختر المسار —</option>
+          ${[['science', 'تربية — يتابع المسار العلمي'], ['practical', 'دراسات تكميلية — يتابع المسار العملي'], ['both', 'تعليم صناعي — يتابع الاتنين']]
+            .map(([k, lab]) => `<option value="${k}" ${u && u.track === k ? 'selected' : ''}>${lab}</option>`).join('')}
+        </select>
+        <span class="hint">علمي = مؤهل تربية · عملي = دراسات تكميلية · تعليم صناعي = الاتنين. الموجه مبيشوفش ومبيقدرش يسجّل متابعة لمدرس برة مساره.</span></div>
       <div class="field" style="margin-bottom:12px"><label>الإدارة التعليمية (للموجه — اختياري)</label>
         <select name="administration_id"><option value="">كل الإدارات (تخصصه فقط)</option>
           ${admins.map((a) => `<option value="${a.id}" ${u && u.administration_id === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
@@ -5774,6 +5806,7 @@ function adminUsers(ctx) {
                 full_name: fd.get('full_name'), role: fd.get('role'),
                 specialty_id: fd.get('specialty_id') || null, school_id: fd.get('school_id') || null,
                 administration_id: fd.get('administration_id') || null,
+                track: fd.get('track') || null,
                 active: fd.get('active') === '1',
               };
               if (fd.get('password')) patch.password = fd.get('password');
@@ -5784,6 +5817,7 @@ function adminUsers(ctx) {
                 role: fd.get('role'), specialty_id: fd.get('specialty_id') || null,
                 school_id: fd.get('school_id') || null,
                 administration_id: fd.get('administration_id') || null,
+                track: fd.get('track') || null,
               });
             }
             close(); toast('تم الحفظ'); ctx.refresh();
