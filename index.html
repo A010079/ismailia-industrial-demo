@@ -5389,6 +5389,157 @@ function reports(ctx) {
 }
 
 
+/* ===== views-alerts.js ===== */
+/* views-alerts.js — التنبيهات: مدارس متأخرة، مدرسون ناقصهم زيارات، مسودات قديمة */
+
+
+
+
+
+const DAY = 24 * 60 * 60 * 1000;
+
+function daysSince(dateStr) {
+  if (!dateStr) return null;
+  const d = new Date(String(dateStr).slice(0, 10) + 'T00:00:00');
+  if (isNaN(d)) return null;
+  return Math.floor((Date.now() - d.getTime()) / DAY);
+}
+
+function alerts(ctx) {
+  const { user } = ctx;
+  const staleDays = Number(ctx.query.days || 30);
+  const adminFilter = ctx.query.admin || '';
+  const term = currentTerm(store);
+  const required = requiredPerTerm(store);
+
+  const schools = store.schools({ admin: adminFilter });
+  const visits = visibleVisits(user, adminFilter ? { admin: adminFilter } : {});
+  const teachers = visibleTeachers(user, adminFilter ? {} : {})
+    .filter((t) => (!adminFilter || String(t.administration_id) === String(adminFilter)));
+
+  const lastVisitBySchool = new Map();
+  visits.forEach((v) => {
+    const cur = lastVisitBySchool.get(v.school_id);
+    if (!cur || String(v.visit_date) > String(cur)) lastVisitBySchool.set(v.school_id, v.visit_date);
+  });
+
+  const neverVisited = schools.filter((s) => !lastVisitBySchool.has(s.id));
+  const stale = schools
+    .filter((s) => lastVisitBySchool.has(s.id))
+    .map((s) => ({ s, days: daysSince(lastVisitBySchool.get(s.id)), last: lastVisitBySchool.get(s.id) }))
+    .filter((x) => x.days !== null && x.days >= staleDays)
+    .sort((a, b) => b.days - a.days);
+
+  const shortTeachers = teachers
+    .map((t) => {
+      const count = visitsInTerm(visits.filter((v) => String(v.teacher_id) === String(t.id)), t.id, term);
+      return { t, count, st: statusOf(count, required) };
+    })
+    .filter((x) => x.count < required)
+    .sort((a, b) => a.count - b.count || a.t.name.localeCompare(b.t.name, 'ar'));
+
+  const oldDrafts = visits
+    .filter((v) => v.status === 'draft' && (daysSince(v.visit_date) === null || daysSince(v.visit_date) >= 7))
+    .sort((a, b) => String(a.visit_date).localeCompare(String(b.visit_date)));
+
+  const noSchool = teachers.filter((t) => !t.school_id);
+
+  const admins = store.administrations();
+  const card = (title, count, body, cls) => `
+    <div class="card">
+      <div class="card-h"><h2>${title}</h2><div class="grow"></div>
+        <span class="pill ${cls || ''}">${num(count)}</span></div>
+      <div class="card-b tight">${body}</div>
+    </div>`;
+
+  const table = (head, rows) => `<div class="tbl-wrap"><table class="tbl">
+      <thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead>
+      <tbody>${rows.join('')}</tbody></table></div>`;
+
+  const html = `
+  <div class="page-head no-print">
+    <div class="grow">
+      <div class="crumb"><a href="#/">الرئيسية</a> / التنبيهات</div>
+      <h1>التنبيهات والمتابعة المتأخرة</h1>
+      <p class="muted">${esc(termLabel(term) || 'مفيش ترم حالي')} — المطلوب ${num(required)} زيارات لكل مدرس في الترم.</p>
+    </div>
+    <div class="btn-row"><button class="btn" id="btn-print">طباعة / PDF</button></div>
+  </div>
+
+  <div class="card no-print">
+    <form class="filters" id="f-alerts">
+      <div class="field"><label>الإدارة التعليمية</label>
+        <select name="admin"><option value="">الكل</option>
+          ${admins.map((a) => `<option value="${a.id}" ${String(adminFilter) === String(a.id) ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
+        </select></div>
+      <div class="field"><label>مدرسة من غير زيارة من</label>
+        <select name="days">
+          ${[15, 30, 45, 60, 90].map((d) => `<option value="${d}" ${staleDays === d ? 'selected' : ''}>${num(d)} يوم</option>`).join('')}
+        </select></div>
+      <button class="btn btn-primary" type="submit">تحديث</button>
+      <a class="btn" href="#/alerts">تفريغ</a>
+    </form>
+  </div>
+
+  ${card('مدارس من غير أي متابعة', neverVisited.length,
+    neverVisited.length ? table(['المدرسة', 'الإدارة', 'مدرسون'],
+      neverVisited.map((s) => `<tr>
+        <td><a href="#/schools/${s.id}"><b>${esc(s.name)}</b></a><span class="tbl-sub">${esc(s.stage || '')}</span></td>
+        <td>${esc(s.admin_name)}</td>
+        <td class="num">${num(teachers.filter((t) => String(t.school_id) === String(s.id)).length)}</td>
+      </tr>`)) : '<div class="empty"><b>تمام</b>كل المدارس المعروضة عليها متابعة واحدة على الأقل.</div>', 'warn')}
+
+  ${card(`مدارس آخر زيارة فيها قبل ${num(staleDays)} يوم`, stale.length,
+    stale.length ? table(['المدرسة', 'آخر زيارة', 'كام يوم'],
+      stale.map((x) => `<tr>
+        <td><a href="#/schools/${x.s.id}"><b>${esc(x.s.name)}</b></a><span class="tbl-sub">${esc(x.s.admin_name)}</span></td>
+        <td>${dateAr(x.last)}</td>
+        <td class="num"><span class="badge g-w">${num(x.days)}</span></td>
+      </tr>`)) : '<div class="empty"><b>تمام</b>مفيش مدرسة متأخرة عن المدة دي.</div>', 'warn')}
+
+  ${card(`مدرسون ناقصهم زيارات في ${esc(termLabel(term) || 'الترم')}`, shortTeachers.length,
+    shortTeachers.length ? table(['المدرس', 'المدرسة', 'زيارات', 'المتبقي'],
+      shortTeachers.slice(0, 40).map((x) => `<tr>
+        <td><a href="#/teachers/${x.t.id}">${esc(x.t.name)}</a></td>
+        <td>${esc(x.t.school_name || '—')}<span class="tbl-sub">${esc(x.t.admin_name || '')}</span></td>
+        <td class="num">${num(x.count)} / ${num(required)}</td>
+        <td class="num">${num(x.st.remaining)}</td>
+      </tr>`)) + (shortTeachers.length > 40 ? `<p class="muted" style="padding:8px 12px">معروض أول ٤٠ من ${num(shortTeachers.length)} — استخدم فلتر الإدارة لتضييق القائمة.</p>` : '')
+      : '<div class="empty"><b>تمام</b>كل المدرسين المعروضين استكملوا المطلوب.</div>')}
+
+  ${card('متابعات مسودة قديمة (٧ أيام أو أكتر)', oldDrafts.length,
+    oldDrafts.length ? table(['التاريخ', 'المدرس', 'المدرسة', 'الموجه', ''],
+      oldDrafts.map((v) => `<tr>
+        <td>${dateAr(v.visit_date)}</td>
+        <td>${esc(v.teacher_name)}</td>
+        <td>${esc(v.school_name)}</td>
+        <td>${esc(v.supervisor_name)}</td>
+        <td><a class="btn btn-sm" href="#/visits/${v.id}/edit">إكمال</a></td>
+      </tr>`)) : '<div class="empty"><b>مفيش مسودات قديمة</b></div>')}
+
+  ${noSchool.length ? card('مدرسون غير مسندين لمدرسة', noSchool.length,
+    table(['المدرس', 'التخصص'],
+      noSchool.map((t) => `<tr><td>${esc(t.name)}</td><td>${esc(t.specialty_name || '—')}</td></tr>`)), 'warn') : ''}`;
+
+  return {
+    html,
+    mount(root) {
+      const btn = root.querySelector('#btn-print');
+      if (btn) btn.addEventListener('click', () => window.print());
+      const form = root.querySelector('#f-alerts');
+      if (form) form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const fd = new FormData(form);
+        const p = new URLSearchParams();
+        if (fd.get('admin')) p.set('admin', fd.get('admin'));
+        if (fd.get('days') && Number(fd.get('days')) !== 30) p.set('days', fd.get('days'));
+        location.hash = '#/alerts' + (p.toString() ? '?' + p.toString() : '');
+      });
+    },
+  };
+}
+
+
 /* ===== views-roster.js ===== */
 /* views-roster.js — كادر تخصص فني تركيبات كهربية (هيئة التوجيه + المدرسون) */
 
@@ -5396,16 +5547,21 @@ function reports(ctx) {
 
 const norm = (s) => String(s || '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim();
 
+const specOf = (t) => t.specialty || ROSTER_SPECIALTY;
+
 function roster(ctx) {
   const adminFilter = ctx.query.admin || '';
   const roleFilter = ctx.query.role || '';
+  const specFilter = ctx.query.specialty || '';
   const q = (ctx.query.q || '').trim();
+  const specialties = [...new Set(TEACHERS.map(specOf))].sort((a, b) => a.localeCompare(b, 'ar'));
   const admins = [...new Set(TEACHERS.map((t) => t.admin))].sort((a, b) => a.localeCompare(b, 'ar'));
   const roles = [...new Set(TEACHERS.map((t) => t.role))];
   const allSchools = new Set(TEACHERS.map((t) => t.admin + '|' + t.school));
 
   const rows = TEACHERS.filter((t) => (!adminFilter || t.admin === adminFilter)
     && (!roleFilter || t.role === roleFilter)
+    && (!specFilter || specOf(t) === specFilter)
     && (!q || norm(t.name).includes(norm(q)) || norm(t.school).includes(norm(q)) || norm(t.admin).includes(norm(q))));
 
   const groups = new Map();
@@ -5435,7 +5591,7 @@ function roster(ctx) {
     <div class="stat gold"><b>${num(GUIDANCE.length)}</b><span>هيئة التوجيه</span></div>
   </div>
 
-  <div class="card">
+  ${(!specFilter || specFilter === ROSTER_SPECIALTY) ? `<div class="card">
     <div class="card-h"><h2>هيئة التوجيه</h2><div class="grow"></div><span class="pill">${num(GUIDANCE.length)}</span></div>
     <div class="card-b">
       <div class="staff-grid">
@@ -5446,10 +5602,14 @@ function roster(ctx) {
         </div>`).join('')}
       </div>
     </div>
-  </div>
+  </div>` : ''}
 
   <div class="card">
     <form class="filters" id="f-roster">
+      <div class="field"><label>التخصص</label>
+        <select name="specialty"><option value="">كل التخصصات</option>
+          ${specialties.map((sp) => `<option value="${esc(sp)}" ${specFilter === sp ? 'selected' : ''}>${esc(sp)}</option>`).join('')}
+        </select></div>
       <div class="field"><label>الإدارة التعليمية</label>
         <select name="admin"><option value="">الكل</option>
           ${admins.map((a) => `<option value="${esc(a)}" ${adminFilter === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}
@@ -5464,7 +5624,7 @@ function roster(ctx) {
       <a class="btn" href="#/roster">تفريغ</a>
     </form>
     <div class="card-b tight">
-      <p class="muted" style="margin:0">${num(rows.length)} مدرس في ${num(list.length)} مدرسة${q ? ` — نتائج البحث عن «${esc(q)}»` : ''}.</p>
+      <p class="muted" style="margin:0">${num(rows.length)} مدرس في ${num(list.length)} مدرسة${specFilter ? ` — تخصص ${esc(specFilter)}` : ''}${q ? ` — نتائج البحث عن «${esc(q)}»` : ''}.${specialties.length === 1 ? ' كل الكادر المسجّل حاليًا تحت تخصص واحد.' : ''}</p>
     </div>
   </div>
 
@@ -5493,6 +5653,7 @@ function roster(ctx) {
         e.preventDefault();
         const fd = new FormData(form);
         const p = new URLSearchParams();
+        if (fd.get('specialty')) p.set('specialty', fd.get('specialty'));
         if (fd.get('admin')) p.set('admin', fd.get('admin'));
         if (fd.get('role')) p.set('role', fd.get('role'));
         if (String(fd.get('q') || '').trim()) p.set('q', String(fd.get('q')).trim());
@@ -6200,6 +6361,7 @@ const V = { dashboard: dashboard, schools: schools, school: school, teacher: tea
 
 
 
+
 const A = { adminUsers: adminUsers, adminSchools: adminSchools, adminTeachers: adminTeachers, adminCriteria: adminCriteria, adminImport: adminImport, adminAudit: adminAudit, adminTerms: adminTerms, adminSettings: adminSettings };
 
 const app = document.getElementById('app');
@@ -6214,6 +6376,7 @@ const ROUTES = [
   [/^\/visits\/(\d+)\/edit$/, visitForm, 'visits'],
   [/^\/visits\/(\d+)$/, visitView, 'visits'],
   [/^\/reports$/, reports, 'reports'],
+  [/^\/alerts$/, alerts, 'alerts'],
   [/^\/roster$/, roster, 'roster'],
   [/^\/admin$/, A.adminSchools, 'admin'],
   [/^\/admin\/users$/, A.adminUsers, 'admin'],
@@ -6246,6 +6409,7 @@ function shell(user, settings, navKey, bodyHtml) {
     ['#/', 'الرئيسية', 'home', true],
     ['#/schools', 'المدارس والمدرسون', 'schools', true],
     ['#/visits', 'المتابعات', 'visits', true],
+    ['#/alerts', 'التنبيهات', 'alerts', true],
     ['#/reports', 'التقارير', 'reports', true],
     ['#/roster', 'كادر التخصص', 'roster', true],
     ['#/admin/import', 'استيراد Excel', 'admin', canManageData(user)],
