@@ -3543,26 +3543,40 @@ const store = {
   },
 
   // تهيئة البيانات الأساسية (إدارات، مدارس، تخصصات، بنود، ترمات، ١٧٧ مدرس) — مرة واحدة
+  // آمنة للتكرار: بترجع تحمّل اللي ناقص من غير ما تمسح الموجود
   async seedBaseData() {
     if (!_me || _me.role !== 'super_admin') throw new Error('تهيئة البيانات من صلاحية مسؤول النظام');
-    const existing = await getDocs(col('schools'));
-    if (!existing.empty) return { seeded: false };
-    const write = async (name, rows, key = 'id') => {
-      for (const row of rows) {
+    const clean = (obj) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
+    const report = {};
+    const writeAll = async (name, rows) => {
+      let batch = writeBatch(db);
+      let n = 0;
+      let count = 0;
+      for (const row of rows || []) {
         const { id, ...rest } = row;
-        await setDoc(doc(db, name, String(id)), rest);
+        if (id === undefined || id === null) continue;
+        batch.set(doc(db, name, String(id)), clean(rest), { merge: true });
+        n += 1; count += 1;
+        if (n === 400) { await batch.commit(); batch = writeBatch(db); n = 0; }
       }
+      if (n) await batch.commit();
+      return count;
     };
-    await write('administrations', SEED.administrations);
-    await write('specialties', SEED.specialties);
-    await write('schools', SEED.schools);
-    await write('criteria', SEED.criteria);
-    await write('terms', SEED.terms || []);
-    await write('teachers', SEED.teachers);
-    await setDoc(doc(db, 'settings', 'org'), { value: SEED.settings || {} });
-    this.audit('seed', 'system', null, 'تهيئة البيانات الأساسية');
-    await loadAll();
-    return { seeded: true, teachers: SEED.teachers.length };
+    for (const [name, rows] of [
+      ['administrations', SEED.administrations],
+      ['specialties', SEED.specialties],
+      ['schools', SEED.schools],
+      ['criteria', SEED.criteria],
+      ['terms', SEED.terms || []],
+      ['teachers', SEED.teachers],
+    ]) {
+      try { report[name] = await writeAll(name, rows); }
+      catch (e) { report[name] = 'خطأ: ' + (e && e.message ? e.message : e); }
+    }
+    try { await setDoc(doc(db, 'settings', 'org'), { value: SEED.settings || {} }, { merge: true }); } catch (e) { report.settings = String(e && e.message); }
+    this.audit('seed', 'system', null, 'تهيئة/استكمال البيانات الأساسية');
+    await loadAll().catch(() => {});
+    return { seeded: true, report, teachers: _cache.teachers.length };
   },
 
   async signIn(email, password) {
