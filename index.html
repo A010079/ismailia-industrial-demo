@@ -3601,6 +3601,9 @@ const store = {
     u.active = true;
     u.failed_attempts = 0;
     u.locked_until = null;
+    u.last_login = new Date().toISOString();
+    _me = u;
+    sessionStorage.setItem(SESSION_KEY, String(u.id));
     await save();
     this.audit('recover_admin', 'user', u.id, u.email);
     return publicUser(u);
