@@ -3456,6 +3456,7 @@ let _loadedAt = 0;
 let _dirty = true;
 const TTL_MS = 3 * 60 * 1000;   // القوائم المرجعية بتتحدّث كل ٣ دقايق كحد أقصى
 let _cache = { administrations: [], specialties: [], criteria: [], schools: [], teachers: [], users: [], settings: {} };
+let _bootstrapReady = null;   // null = لسه مش معروف، true = النظام متأسس، false = مش متأسس
 
 const FB_ROLE_LABELS = {
   super_admin: 'مسؤول النظام', guidance: 'مدير مكتب التوجيه',
@@ -3495,6 +3496,11 @@ const store = {
   ready: false,
 
   async init() {
+    // علامة التهيئة: قراءة عامة، بتشتغل قبل الدخول كمان
+    try {
+      const bs = await getDoc(doc(db, 'settings', 'bootstrap'));
+      _bootstrapReady = bs.exists();
+    } catch (e) { _bootstrapReady = null; }
     const user = await new Promise((resolve) => {
       const un = onAuthStateChanged(auth, (u) => { un(); resolve(u); });
     });
@@ -3509,8 +3515,9 @@ const store = {
     return true;
   },
 
-  // أول تشغيل: مفيش مستخدمين مسجّلين في users
-  needsSetup() { return (_cache.users || []).length === 0; },
+  // أول تشغيل: علامة التهيئة مش موجودة. بتتقرأ حتى قبل تسجيل الدخول،
+  // عشان النظام المتأسس يوري شاشة الدخول مش شاشة التأسيس.
+  needsSetup() { return _bootstrapReady === false; },
 
   async createFirstAdmin({ full_name, email, password }) {
     if ((_cache.users || []).length) throw new Error('فيه حسابات على الموقع بالفعل');
@@ -3536,6 +3543,7 @@ const store = {
     };
     await setDoc(doc(db, 'users', cred.user.uid), row);
     await setDoc(doc(db, 'settings', 'bootstrap'), { value: { done: true, at: new Date().toISOString() } });
+    _bootstrapReady = true;
     _cache.users = [{ id: cred.user.uid, ...row }];
     _me = { id: cred.user.uid, ...row };
     this.audit('create_user', 'user', cred.user.uid, mail);
