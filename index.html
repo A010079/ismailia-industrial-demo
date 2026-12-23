@@ -3591,6 +3591,21 @@ const store = {
     return publicUser(row);
   },
 
+  // استعادة حساب مسؤول النظام لما مفيش ولا حساب نشط (قفل ذاتي)
+  async recoverAdmin(id, password) {
+    if (!this.needsAdminRecovery()) throw new Error('فيه حساب مسؤول نظام نشط بالفعل');
+    const u = this.find('users', id);
+    if (!u) throw new Error('الحساب غير موجود');
+    if (!(await verifyPassword(password, u.password_hash))) throw new Error('كلمة المرور غير صحيحة');
+    u.role = 'super_admin';
+    u.active = true;
+    u.failed_attempts = 0;
+    u.locked_until = null;
+    await save();
+    this.audit('recover_admin', 'user', u.id, u.email);
+    return publicUser(u);
+  },
+
   async signIn(identifier, password) {
     const key = String(identifier || '').trim().toLowerCase();
     const u = _db.users.find(
@@ -4083,10 +4098,36 @@ const store = {
     return temp;
   },
 
+  // عدد حسابات مسؤول النظام النشطة (عشان نمنع قفل النظام)
+  activeAdmins() {
+    return (_db.users || []).filter((u) => u.role === 'super_admin' && u.active !== false);
+  },
+  isLastAdmin(id) {
+    const admins = this.activeAdmins();
+    return admins.length === 1 && String(admins[0].id) === String(id);
+  },
+  needsAdminRecovery() {
+    return (_db.users || []).length > 0 && this.activeAdmins().length === 0;
+  },
+
   async updateUser(id, patch) {
     const u = this.find('users', id);
     if (!u) throw new Error('الحساب غير موجود');
     const { password, ...rest } = patch;
+    const losingAdmin = this.isLastAdmin(u.id)
+      && ((rest.role !== undefined && rest.role !== 'super_admin') || rest.active === false);
+    if (losingAdmin) {
+      throw new Error('ده آخر حساب مسؤول نظام نشط — مش ينفع تشيل منه الدور أو توقفه. اعمل/فعّل حساب مسؤول نظام تاني الأول.');
+    }
+    if (rest.email !== undefined) {
+      const mail = String(rest.email || '').trim().toLowerCase();
+      if (!mail || !mail.includes('@')) throw new Error('بريد إلكتروني غير صحيح');
+      if (this.list('users').some((x) => String(x.id) !== String(u.id) && (x.email || '').toLowerCase() === mail)) {
+        throw new Error('البريد ده مستخدم في حساب تاني');
+      }
+      rest.email = mail;
+      rest.username = mail.split('@')[0];
+    }
     Object.assign(u, rest);
     if (password) {
       u.password_hash = await hashPassword(password);
@@ -5810,7 +5851,8 @@ function adminUsers(ctx) {
       <div class="field" style="margin-bottom:12px"><label>الاسم بالكامل <span class="req">*</span></label>
         <input name="full_name" required value="${u ? esc(u.full_name) : ''}"></div>
       <div class="field" style="margin-bottom:12px"><label>البريد الإلكتروني <span class="req">*</span></label>
-        <input name="email" type="email" dir="ltr" required ${u ? 'disabled' : ''} value="${u ? esc(u.email) : ''}"></div>
+        <input name="email" type="email" dir="ltr" required value="${u ? esc(u.email) : ''}">
+        ${u ? '<span class="hint">تقدر تغيّر البريد — لو غيّرته هيدخل بيه من المرة الجاية (كلمة السر زي ما هي).</span>' : ''}</div>
       <div class="field" style="margin-bottom:12px"><label>${u ? 'كلمة مرور جديدة (اتركها فاضية لو مش عايز تغيّرها)' : 'كلمة المرور <span class="req">*</span>'}</label>
         <input name="password" type="text" ${u ? '' : 'required'} placeholder="٨ أحرف على الأقل" dir="ltr"></div>
       <div class="field" style="margin-bottom:12px"><label>الدور <span class="req">*</span></label>
@@ -5870,7 +5912,7 @@ function adminUsers(ctx) {
           try {
             if (u) {
               const patch = {
-                full_name: fd.get('full_name'), role: fd.get('role'),
+                full_name: fd.get('full_name'), email: fd.get('email'), role: fd.get('role'),
                 specialty_id: fd.get('specialty_id') || null, school_id: fd.get('school_id') || null,
                 administration_id: fd.get('administration_id') || null,
                 tracks: fd.getAll('track'),
@@ -6620,9 +6662,53 @@ function setupView() {
   });
 }
 
+/* ------------------------------------------- استعادة حساب مسؤول النظام */
+function recoverView() {
+  const users = store.users().filter((u) => u.active !== false);
+  app.innerHTML = `
+  <div class="login-body">
+    <div class="login-card">
+      <div class="login-head">
+        <div class="logo">🔑</div>
+        <h1>استعادة حساب مسؤول النظام</h1>
+        <p>مفيش حساب «مسؤول نظام» نشط على الموقع.<br>اختار حسابك واكتب كلمة مروره لترجّعه مسؤول نظام.</p>
+      </div>
+      <div class="login-body-in">
+        <div id="rec-error"></div>
+        <form id="f-recover">
+          <div class="field"><label>الحساب</label>
+            <select name="user_id" required>
+              ${users.map((u) => `<option value="${u.id}">${esc(u.full_name)} — ${esc(u.email)} (${esc(ROLE_LABELS[u.role] || u.role)})</option>`).join('')}
+            </select></div>
+          <div class="field"><label>كلمة مرور الحساب</label>
+            <input name="password" type="password" dir="ltr" required autocomplete="current-password"></div>
+          <button class="btn btn-primary" type="submit">رجّعه مسؤول نظام وادخل</button>
+        </form>
+        <div class="hint" style="margin-top:14px;line-height:1.8">
+          ده بيحصل لو آخر حساب مسؤول نظام اتشال منه الدور. الاستعادة بتتم بكلمة مرور حسابك نفسه، وبتتسجل في سجل العمليات.
+        </div>
+      </div>
+    </div>
+  </div>`;
+
+  app.querySelector('#f-recover').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const out = app.querySelector('#rec-error');
+    try {
+      await store.recoverAdmin(Number(fd.get('user_id')), fd.get('password'));
+      toast('تم استرجاع حساب مسؤول النظام');
+      render();
+    } catch (err) {
+      out.innerHTML = `<div class="flash bad">${esc(err.message)}</div>`;
+    }
+  });
+}
+
 /* ------------------------------------------------------------------ الدخول */
 function loginView() {
   if (store.needsSetup && store.needsSetup()) { setupView(); return; }
+  if (store.needsAdminRecovery && store.needsAdminRecovery()) { recoverView(); return; }
   const demoBar = isDemoData()
     ? `<div class="demo-banner">نسخة محلية غير رسمية — الحسابات والبيانات محفوظة على المتصفح ده بس</div>` : '';
   app.innerHTML = `${demoBar}
