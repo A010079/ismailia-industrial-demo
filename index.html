@@ -3499,9 +3499,11 @@ const store = {
       const un = onAuthStateChanged(auth, (u) => { un(); resolve(u); });
     });
     if (user) {
-      await loadAll();
+      await primeToken(user);
+      await loadAll().catch(() => {});
       const p = profileOf(user.uid);
       if (p && p.active) _me = { ...p, email: user.email };
+      await this.ensureBaseData().catch(() => {});
     }
     this.ready = true;
     return true;
@@ -3540,6 +3542,15 @@ const store = {
     await this.seedBaseData().catch((e) => console.error('seed', e));
     await loadAll();
     return _me;
+  },
+
+  // لو البيانات الأساسية ناقصة (تحميل اتقطع)، بيكمّلها لوحده لمسؤول النظام
+  async ensureBaseData() {
+    if (!_me || _me.role !== 'super_admin') return false;
+    const expected = (SEED.teachers || []).length;
+    if ((_cache.teachers || []).length >= expected) return false;
+    await this.seedBaseData();
+    return true;
   },
 
   // تهيئة البيانات الأساسية (إدارات، مدارس، تخصصات، بنود، ترمات، ١٧٧ مدرس) — مرة واحدة
@@ -3607,6 +3618,7 @@ const store = {
     if (!p.active) { await fbSignOut(auth); throw new Error('الحساب موقوف — كلّم مكتب التوجيه'); }
     _me = { ...p, email: cred.user.email };
     await updateDoc(doc(db, 'users', cred.user.uid), { last_login: new Date().toISOString() }).catch(() => {});
+    await this.ensureBaseData().catch(() => {});
     this.audit('login', 'user', cred.user.uid, email);
     return _me;
   },
