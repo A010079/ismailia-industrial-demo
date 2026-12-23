@@ -5776,10 +5776,12 @@ function adminUsers(ctx) {
         <td class="muted">${esc(u.specialty_name || u.school_name || '—')}</td>
         <td>${u.role === 'supervisor' ? (() => {
           const list = Array.isArray(u.tracks) ? u.tracks : (u.track ? [u.track] : []);
-          const hasSci = list.includes('science') || list.includes('both');
-          const hasPrac = list.includes('practical') || list.includes('both');
-          if (!hasSci && !hasPrac) return '<span class="badge g-w">غير محدد</span>';
-          return `${hasSci ? '<span class="badge g-none">علمي</span>' : ''}${hasPrac ? ' <span class="badge draft">عملي</span>' : ''}`;
+          const has = (k) => list.includes(k) || list.includes('both');
+          const chips = [];
+          if (has('science')) chips.push('<span class="badge g-none">علمي</span>');
+          if (has('practical')) chips.push('<span class="badge draft">عملي</span>');
+          if (has('industrial')) chips.push('<span class="badge done">تعليم صناعي</span>');
+          return chips.length ? chips.join(' ') : '<span class="badge g-w">غير محدد</span>';
         })() : '—'}</td>
         <td class="num">${u.visits_count}</td>
         <td class="muted">${u.last_login ? u.last_login.slice(0, 16).replace('T', ' ') : '—'}</td>
