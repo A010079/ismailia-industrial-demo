@@ -419,6 +419,26 @@ table.tbl.as-cards { display: none; }
   .sup-sig-img{max-width:100%}
 }
 
+/* ==================== قائمة إجراءات المدرس (⋮) ==================== */
+.btn-menu{padding:5px 9px;font-size:16px;line-height:1;font-weight:700;color:#3c4f47;letter-spacing:1px}
+.btn-menu[aria-expanded="true"]{background:var(--green-3);border-color:#b9cdc4;color:var(--green)}
+.row-acts{display:flex;gap:6px;align-items:center;justify-content:flex-end}
+.menu-pop{
+  position:fixed;z-index:95;min-width:216px;max-width:calc(100vw - 24px);
+  background:#fff;border:1px solid var(--line);border-radius:12px;
+  box-shadow:0 12px 34px rgba(16,40,33,.18);padding:6px;
+}
+.menu-item{
+  display:block;width:100%;text-align:right;background:none;border:0;border-radius:8px;
+  padding:9px 11px;font-family:inherit;font-size:14px;font-weight:600;color:var(--ink);cursor:pointer;
+}
+.menu-item:hover,.menu-item:focus-visible{background:var(--green-3);outline:none}
+.menu-item.danger{color:var(--danger)}
+.menu-item.danger:hover{background:#fdf2f2}
+.menu-sep{height:1px;background:var(--line);margin:6px 4px}
+.confirm-line{display:flex;gap:9px;align-items:flex-start;font-size:13.5px;color:#7a2a2a;background:#fdf2f2;border:1px solid #e3bcbc;border-radius:10px;padding:10px 12px;margin-bottom:12px}
+.confirm-line input{width:18px;height:18px;flex:0 0 auto;margin-top:3px;accent-color:#a83232}
+
 </style>
 </head>
 <body>
@@ -683,6 +703,71 @@ function modal(title, bodyHtml, onMount) {
   wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
   if (onMount) onMount(wrap.querySelector('.modal-b'), close);
   return { close };
+}
+
+/* ---------------------------------------------------- قائمة إجراءات (⋮)
+   بتتفتح فوق الزر بـ position:fixed عشان ماتتقصّش جوه الجداول اللي فيها scroll */
+let _menuEl = null;
+let _menuCleanup = null;
+
+function closeRowMenu() {
+  if (_menuEl) { _menuEl.remove(); _menuEl = null; }
+  if (_menuCleanup) { _menuCleanup(); _menuCleanup = null; }
+  document.querySelectorAll('[data-menu-anchor][aria-expanded="true"]')
+    .forEach((b) => b.setAttribute('aria-expanded', 'false'));
+}
+
+function openRowMenu(anchor, items) {
+  const wasOpen = anchor.getAttribute('aria-expanded') === 'true';
+  closeRowMenu();
+  if (wasOpen) return;
+  const rows = (items || []).filter(Boolean);
+  if (!rows.length) return;
+
+  const pop = document.createElement('div');
+  pop.className = 'menu-pop';
+  pop.setAttribute('role', 'menu');
+  pop.innerHTML = rows.map((it, i) => (it.sep
+    ? '<div class="menu-sep"></div>'
+    : `<button type="button" class="menu-item${it.danger ? ' danger' : ''}" role="menuitem" data-mi="${i}">${esc(it.label)}</button>`)).join('');
+  document.body.appendChild(pop);
+
+  const r = anchor.getBoundingClientRect();
+  const w = pop.offsetWidth;
+  const h = pop.offsetHeight;
+  const left = Math.max(8, Math.min(Math.round(r.right - w), window.innerWidth - w - 8));
+  let top = Math.round(r.bottom + 6);
+  if (top + h > window.innerHeight - 8) top = Math.max(8, Math.round(r.top - h - 6));
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
+
+  anchor.setAttribute('data-menu-anchor', '1');
+  anchor.setAttribute('aria-expanded', 'true');
+  _menuEl = pop;
+
+  pop.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-mi]');
+    if (!b) return;
+    const it = rows[Number(b.dataset.mi)];
+    closeRowMenu();
+    if (it && it.onClick) setTimeout(() => it.onClick(), 0);
+  });
+
+  const onDown = (e) => {
+    if (_menuEl && !_menuEl.contains(e.target) && !anchor.contains(e.target)) closeRowMenu();
+  };
+  const onKey = (e) => { if (e.key === 'Escape') closeRowMenu(); };
+  const onMove = () => closeRowMenu();
+  document.addEventListener('mousedown', onDown, true);
+  document.addEventListener('keydown', onKey, true);
+  window.addEventListener('scroll', onMove, true);
+  window.addEventListener('resize', onMove);
+  _menuCleanup = () => {
+    document.removeEventListener('mousedown', onDown, true);
+    document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('scroll', onMove, true);
+    window.removeEventListener('resize', onMove);
+  };
 }
 
 const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
@@ -3853,6 +3938,39 @@ const store = {
     return { ...t, school_id: Number(target.id) };
   },
 
+  // إيقاف/إرجاع مدرس: بيختفي من القوايم والاختيار، ووثيقته وسجله بيفضلوا زي ما هما
+  async archiveTeacher(id, archived = true) {
+    if (!_me || !['super_admin', 'guidance', 'director_technical'].includes(_me.role)) {
+      throw new Error('إيقاف المدرس من صلاحية الإشراف فقط');
+    }
+    const t = this.find('teachers', id);
+    if (!t) throw new Error('المدرس غير موجود');
+    const patch = archived
+      ? { active: false, archived_at: new Date().toISOString(), archived_by: _me.id }
+      : { active: true, archived_at: null, archived_by: null };
+    await updateDoc(doc(db, 'teachers', id), patch);
+    Object.assign(t, patch);
+    this.audit(archived ? 'archive_teacher' : 'restore_teacher', 'teacher', id, t.name);
+    return t;
+  },
+
+  // حذف مدرس: مسؤول النظام فقط. لو عليه متابعات لازم تأكيد صريح (withVisits)
+  async deleteTeacher(id, { withVisits = false } = {}) {
+    if (!_me || _me.role !== 'super_admin') throw new Error('حذف المدرس من صلاحية مسؤول النظام فقط');
+    const t = this.find('teachers', id);
+    if (!t) throw new Error('المدرس غير موجود');
+    const visits = (this._visits || []).filter((v) => String(v.teacher_id) === String(id));
+    if (visits.length && !withVisits) {
+      throw new Error(`عليه ${visits.length} متابعة مسجّلة — استخدم الإيقاف، أو أكّد الحذف النهائي`);
+    }
+    for (const v of visits) await this.deleteVisit(v.id);
+    await deleteDoc(doc(db, 'teachers', id));
+    _cache.teachers = _cache.teachers.filter((x) => String(x.id) !== String(id));
+    _dirty = true;
+    this.audit('delete_teacher', 'teacher', id, t.name + (visits.length ? ` (مع ${visits.length} متابعة)` : ''));
+    return { id, deleted_visits: visits.length };
+  },
+
   async updateSchool(id, patch) {
     await updateDoc(doc(db, 'schools', id), patch);
     Object.assign(this.find('schools', id) || {}, patch);
@@ -4255,6 +4373,148 @@ function canEditVisit(user, v) {
 
 const inTermLocal = (d, t) => !!t && !!d && String(d) >= String(t.start_date) && String(d) <= String(t.end_date);
 
+/* ------------------------------------------- إجراءات المدرس (قائمة ⋮) */
+const teacherMenuBtn = (id) => `<button class="btn btn-sm btn-menu" data-tmenu="${esc(id)}" aria-haspopup="menu" aria-expanded="false" title="إجراءات المدرس" aria-label="إجراءات المدرس">⋮</button>`;
+
+function editTeacherModal(t, ctx) {
+  const specs = store.specialties();
+  modal('تعديل بيانات المدرس', `
+    <form id="f-edit-teacher">
+      <div class="field" style="margin-bottom:12px"><label>اسم المدرس <span class="req">*</span></label>
+        <input name="name" required value="${esc(t.name)}"></div>
+      <div class="field" style="margin-bottom:12px"><label>التخصص</label>
+        <select name="specialty_id"><option value="">— بدون —</option>
+          ${specs.map((s) => `<option value="${s.id}" ${String(s.id) === String(t.specialty_id) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
+      <div class="field" style="margin-bottom:12px"><label>المادة</label><input name="subject" value="${esc(t.subject || '')}"></div>
+      <div class="field" style="margin-bottom:12px"><label>الهاتف</label><input name="phone" dir="ltr" value="${esc(t.phone || '')}"></div>
+      <div class="field" style="margin-bottom:14px"><label>ملاحظات</label><input name="notes" value="${esc(t.notes || '')}"></div>
+      <p class="hint" style="margin:0 0 12px">المدرسة: <b>${esc(t.school_name || '—')}</b> — تغيير المدرسة من «نقل لمدرسة أخرى».</p>
+      <button class="btn btn-primary" type="submit">حفظ التعديل</button>
+    </form>`, (body, close) => {
+    body.querySelector('#f-edit-teacher').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const name = String(fd.get('name') || '').trim();
+      if (!name) return;
+      try {
+        await store.updateTeacher(t.id, {
+          name, specialty_id: fd.get('specialty_id') || null,
+          subject: String(fd.get('subject') || ''), phone: String(fd.get('phone') || ''),
+          notes: String(fd.get('notes') || ''),
+        });
+        close(); toast('تم تعديل بيانات المدرس'); if (ctx && ctx.refresh) ctx.refresh();
+      } catch (err) { toast(err.message, 'bad'); }
+    });
+  });
+}
+
+function moveTeacherModal(t, ctx) {
+  const schools = store.schools();
+  const options = store.administrations().map((a) => {
+    const list = schools.filter((x) => String(x.administration_id) === String(a.id));
+    if (!list.length) return '';
+    return `<optgroup label="${esc(a.name)}">${list.map((x) => `<option value="${x.id}" ${String(x.id) === String(t.school_id) ? 'disabled' : ''}>${esc(schoolLabel(x))}${String(x.id) === String(t.school_id) ? ' (المدرسة الحالية)' : ''}</option>`).join('')}</optgroup>`;
+  }).join('');
+  modal(`نقل مدرس — ${t.name}`, `
+    <form id="f-move">
+      <p class="muted" style="margin:0 0 10px">المدرسة الحالية: <b>${esc(t.school_name || 'بدون مدرسة')}</b> — التخصص: ${esc(t.specialty_name || '—')}</p>
+      <div class="field" style="margin-bottom:12px"><label>المدرسة الجديدة <span class="req">*</span></label>
+        <select name="school_id" required><option value="">— اختر المدرسة —</option>${options}</select></div>
+      <p class="hint" style="margin:0 0 12px">السجل والمتابعات السابقة بتفضل زي ما هي، بيتغيّر مكان المدرس بس.</p>
+      <button class="btn btn-primary" type="submit">تأكيد النقل</button>
+    </form>`, (body, close) => {
+    body.querySelector('#f-move').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      if (!fd.get('school_id')) return;
+      try {
+        await store.moveTeacher(t.id, fd.get('school_id'));
+        close(); toast('تم نقل المدرس'); location.hash = '#/schools/' + fd.get('school_id');
+      } catch (err) { toast(err.message, 'bad'); }
+    });
+  });
+}
+
+function deleteTeacherModal(t, ctx) {
+  const visits = store.visits({ teacher: t.id });
+  const n = visits.length;
+  const after = (msg) => {
+    toast(msg);
+    if (String(location.hash).indexOf('#/teachers/' + t.id) === 0) {
+      location.hash = '#/schools/' + (t.school_id || '');
+    } else if (ctx && ctx.refresh) ctx.refresh();
+  };
+  modal(`حذف المدرس — ${t.name}`, `
+    <form id="f-del-teacher">
+      <div class="kv" style="margin-bottom:14px">
+        <div><span>المدرس</span><b>${esc(t.name)}</b></div>
+        <div><span>المدرسة</span><b>${esc(t.school_name || 'بدون مدرسة')}</b></div>
+        <div><span>التخصص</span><b>${esc(t.specialty_name || '—')}</b></div>
+        <div><span>المتابعات المسجلة</span><b>${num(n)}</b></div>
+      </div>
+      ${n ? `
+        <div class="flash bad" style="margin-bottom:12px">عليه <b>${num(n)}</b> متابعة مسجّلة. الحذف النهائي بيشيل المتابعات دي وتوقيعاتها معاه، ومفيش رجوع.</div>
+        <p class="hint" style="margin:0 0 12px">البديل الآمن: <b>إيقاف المدرس</b> — يختفي من القوائم ومن اختيار المدرسين، وسجله ومتابعاته بتفضل في التقارير.</p>
+        <div class="btn-row" style="margin-bottom:14px">
+          <button class="btn btn-primary" type="button" id="btn-archive-teacher">إيقاف المدرس (مع الاحتفاظ بالسجل)</button>
+        </div>
+        <hr>
+        <label class="confirm-line"><input type="checkbox" name="ok" required>
+          <span>متأكد: احذف المدرس و${num(n)} متابعة نهائيًا</span></label>
+        <button class="btn btn-danger" type="submit">حذف نهائي</button>`
+      : `
+        <p class="muted" style="margin:0 0 14px">مفيش متابعات مسجّلة على المدرس ده، فالحذف مش هيأثر على أي سجل.</p>
+        <button class="btn btn-danger" type="submit">حذف المدرس</button>`}
+    </form>`, (body, close) => {
+    const arch = body.querySelector('#btn-archive-teacher');
+    if (arch) arch.addEventListener('click', async () => {
+      try { await store.archiveTeacher(t.id, true); close(); after('تم إيقاف المدرس — سجله محفوظ'); }
+      catch (err) { toast(err.message, 'bad'); }
+    });
+    body.querySelector('#f-del-teacher').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try { await store.deleteTeacher(t.id, { withVisits: n > 0 }); close(); after('تم حذف المدرس'); }
+      catch (err) { toast(err.message, 'bad'); }
+    });
+  });
+}
+
+async function restoreTeacher(t, ctx) {
+  try {
+    await store.archiveTeacher(t.id, false);
+    toast('تم إرجاع المدرس للتشغيل');
+    if (ctx && ctx.refresh) ctx.refresh();
+  } catch (err) { toast(err.message, 'bad'); }
+}
+
+// القائمة نفسها: كل دور بيشوف اللي مسموح له بيه بس — النقل والحذف لمسؤول النظام
+function teacherMenuItems(user, t, ctx) {
+  const items = [{ label: 'فتح ملف المدرس', onClick: () => { location.hash = '#/teachers/' + t.id; } }];
+  if (canManageData(user)) items.push({ label: 'تعديل بيانات المدرس', onClick: () => editTeacherModal(t, ctx) });
+  if (canMoveTeacher(user)) items.push({ label: 'نقل لمدرسة أخرى', onClick: () => moveTeacherModal(t, ctx) });
+  if (canManageData(user) && t.active === false) {
+    items.push({ sep: true }, { label: 'إرجاع المدرس للتشغيل', onClick: () => restoreTeacher(t, ctx) });
+  }
+  if (canMoveTeacher(user)) {
+    items.push({ sep: true }, { label: 'حذف المدرس', danger: true, onClick: () => deleteTeacherModal(t, ctx) });
+  }
+  return items;
+}
+
+function openTeacherActions(anchor, user, t, ctx) {
+  openRowMenu(anchor, teacherMenuItems(user, t, ctx));
+}
+
+function wireTeacherMenus(root, user, ctx) {
+  root.querySelectorAll('[data-tmenu]').forEach((b) => {
+    b.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const t = store.teacher(b.getAttribute('data-tmenu'));
+      if (t) openTeacherActions(b, user, t, ctx);
+    });
+  });
+}
+
 /* --------------------------------------------------------------- الرئيسية */
 function dashboard(ctx) {
   const { user } = ctx;
@@ -4328,7 +4588,7 @@ function dashboard(ctx) {
           <td class="num">${r.count}</td>
           <td class="num"><b>${r.remaining}</b></td>
           <td><span class="badge ${r.cls}">${r.status}</span></td>
-          <td><a class="btn btn-sm btn-primary" href="#/visits/new?teacher=${r.t.id}">زيارة</a></td>
+          <td><div class="row-acts"><a class="btn btn-sm btn-primary" href="#/visits/new?teacher=${r.t.id}">زيارة</a>${canManageData(user) ? teacherMenuBtn(r.t.id) : ''}</div></td>
         </tr>`).join('')}</tbody></table></div>
         ${pendingRows.length > 12 ? `<div class="card-b"><span class="muted">معروض ١٢ من ${pendingRows.length} — استخدم صفحة المدرسة أو التقارير للباقي.</span></div>` : ''}`
         : (teachers.length
@@ -4396,7 +4656,7 @@ function dashboard(ctx) {
       </div>
     </div>
   </div>`;
-  return { html };
+  return { html, mount(root) { wireTeacherMenus(root, user, ctx); } };
 }
 
 /* ----------------------------------------------------------------- المدارس */
@@ -4484,6 +4744,11 @@ function school(ctx) {
   const statOf = (tid) => termStats.find((x) => String(x.id) === String(tid)) || { count: 0, remaining: required, status: 'لم يزر', cls: 'g-w' };
   const doneCount = termStats.filter((x) => x.remaining === 0).length;
   const canAdd = canManageData(user) || user.role === 'supervisor';
+  // مدرسون موقوفون في المدرسة دي — بيظهروا للإشراف بس عشان يقدروا يرجّعوهم
+  const archived = canManageData(user)
+    ? store.list('teachers').filter((x) => x.active === false && String(x.school_id) === String(id))
+    : [];
+  const specName = (sid) => (store.specialties().find((s) => String(s.id) === String(sid)) || {}).name || '—';
 
   const html = `
   <div class="page-head">
@@ -4517,14 +4782,25 @@ function school(ctx) {
             <td><span class="badge ${statOf(t.id).cls}">${statOf(t.id).status}</span></td>
             <td>${last ? dateAr(last.visit_date) : '—'}</td>
             <td class="num">${last ? yesBadge(last.yes_count, last.total_criteria) : '<span class="badge g-none">—</span>'}</td>
-            <td>${inScope && user.role !== 'school'
+            <td><div class="row-acts">${inScope && user.role !== 'school'
               ? `<a class="btn btn-sm btn-primary" href="#/visits/new?teacher=${t.id}">متابعة جديدة</a>`
-              : '<span class="muted" style="font-size:12.5px">عرض فقط</span>'}</td>
+              : '<span class="muted" style="font-size:12.5px">عرض فقط</span>'}${canManageData(user) ? teacherMenuBtn(t.id) : ''}</div></td>
           </tr>`;
         }).join('')}</tbody></table></div>`
         : `<div class="empty"><b>مفيش مدرسين مسجلين${user.role === 'supervisor' && !showAll ? ' في تخصصك' : ''}</b>أضف مدرس، أو استوردهم من Excel.</div>`}
     </div>
   </div>
+
+  ${archived.length ? `<div class="card">
+    <div class="card-h"><h3>مدرسون موقوفون</h3><div class="grow"></div><span class="pill">${archived.length}</span></div>
+    <div class="card-b tight"><div class="tbl-wrap"><table class="tbl">
+      <thead><tr><th>المدرس</th><th>التخصص</th><th></th></tr></thead>
+      <tbody>${archived.map((t) => `<tr>
+        <td><b>${esc(t.name)}</b><span class="tbl-sub">موقوف — مش ظاهر في القوايم ولا في اختيار المدرسين</span></td>
+        <td class="muted">${esc(specName(t.specialty_id))}</td>
+        <td><button class="btn btn-sm" data-restore="${t.id}">إرجاع للتشغيل</button></td>
+      </tr>`).join('')}</tbody></table></div></div>
+  </div>` : ''}
 
   <div class="card">
     <div class="card-h"><h3>آخر متابعات المدرسة</h3></div>
@@ -4543,6 +4819,11 @@ function school(ctx) {
   return {
     html,
     mount(root) {
+      wireTeacherMenus(root, user, ctx);
+      root.querySelectorAll('[data-restore]').forEach((b) => b.addEventListener('click', () => {
+        const row = store.list('teachers').find((x) => String(x.id) === String(b.getAttribute('data-restore')));
+        if (row) restoreTeacher(store.teacher(row.id), ctx);
+      }));
       const btn = root.querySelector('#btn-add-teacher');
       if (!btn) return;
       btn.addEventListener('click', () => {
@@ -4590,18 +4871,18 @@ function teacher(ctx) {
   const required = requiredPerTerm(store);
   const termCount = visitsInTerm(visits, t.id, term);
   const tstat = statusOf(termCount, required);
-  const canVisit = user.role !== 'school' && (canViewAll(user) || store.trackAllows(user.tracks || user.track, t.track));
+  const canVisit = t.active !== false && user.role !== 'school' && (canViewAll(user) || store.trackAllows(user.tracks || user.track, t.track));
   const html = `
   <div class="page-head">
     <div class="grow">
       <div class="crumb"><a href="#/">الرئيسية</a> / <a href="#/schools">المدارس</a> /
         <a href="#/schools/${t.school_id}">${esc(t.school_name)}</a> / ${esc(t.name)}</div>
-      <h1>${esc(t.name)}</h1>
+      <h1>${esc(t.name)}${t.active === false ? ' <span class="badge g-w">موقوف</span>' : ''}</h1>
       <p class="muted">${esc(t.specialty_name || 'بدون تخصص')} · ${esc(t.school_name)}</p>
     </div>
     <div class="btn-row">
       ${canVisit ? `<a class="btn btn-primary" href="#/visits/new?teacher=${t.id}">متابعة جديدة</a>` : ''}
-      ${canMoveTeacher(user) ? `<button class="btn" id="btn-move-teacher">نقل لمدرسة</button>` : ''}
+      ${canManageData(user) ? `<button class="btn" id="btn-teacher-actions" aria-haspopup="menu" aria-expanded="false">إجراءات المدرس ⋮</button>` : ''}
       <a class="btn" href="#/schools/${t.school_id}">رجوع للمدرسة</a>
     </div>
   </div>
@@ -4635,33 +4916,11 @@ function teacher(ctx) {
   return {
     html,
     mount(root) {
-      const btn = root.querySelector('#btn-move-teacher');
-      if (!btn) return;
-      btn.addEventListener('click', () => {
-        const schools = store.schools();
-        const options = store.administrations().map((a) => {
-          const list = schools.filter((x) => String(x.administration_id) === String(a.id));
-          if (!list.length) return '';
-          return `<optgroup label="${esc(a.name)}">${list.map((x) => `<option value="${x.id}" ${String(x.id) === String(t.school_id) ? 'disabled' : ''}>${esc(schoolLabel(x))}${String(x.id) === String(t.school_id) ? ' (المدرسة الحالية)' : ''}</option>`).join('')}</optgroup>`;
-        }).join('');
-        modal(`نقل مدرس — ${t.name}`, `
-          <form id="f-move">
-            <p class="muted" style="margin:0 0 10px">المدرسة الحالية: <b>${esc(t.school_name || 'بدون مدرسة')}</b></p>
-            <div class="field" style="margin-bottom:12px"><label>المدرسة الجديدة <span class="req">*</span></label>
-              <select name="school_id" required><option value="">— اختر المدرسة —</option>${options}</select></div>
-            <p class="hint" style="margin:0 0 12px">السجل والمتابعات السابقة بتفضل زي ما هي، بيتغيّر مكان المدرس بس.</p>
-            <button class="btn btn-primary" type="submit">تأكيد النقل</button>
-          </form>`, (body, close) => {
-          body.querySelector('#f-move').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const fd = new FormData(e.target);
-            if (!fd.get('school_id')) return;
-            try {
-              await store.moveTeacher(t.id, fd.get('school_id'));
-              close(); toast('تم نقل المدرس'); location.hash = '#/schools/' + fd.get('school_id');
-            } catch (err) { toast(err.message, 'bad'); }
-          });
-        });
+      wireTeacherMenus(root, user, ctx);
+      const btn = root.querySelector('#btn-teacher-actions');
+      if (btn) btn.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        openTeacherActions(btn, user, t, ctx);
       });
     },
   };
@@ -5715,6 +5974,7 @@ function roster(ctx) {
 
 
 
+
 /* ------------------------------------------------------------ الحسابات */
 function adminUsers(ctx) {
   const { user } = ctx;
@@ -5985,8 +6245,8 @@ function adminTeachers(ctx) {
         <td>${esc(t.school_name)}</td>
         <td class="muted" dir="ltr" style="text-align:right">${esc(t.phone || '—')}</td>
         <td class="num">${store.visits({ teacher: t.id }).length}</td>
-        <td><a class="btn btn-sm" href="#/teachers/${t.id}">الملف</a>${
-          canMoveTeacher(user) ? ` <button class="btn btn-sm" data-move="${t.id}">نقل لمدرسة</button>` : ''}</td>
+        <td><div class="row-acts"><a class="btn btn-sm" href="#/teachers/${t.id}">الملف</a>
+          <button class="btn btn-sm btn-menu" data-tmenu="${t.id}" aria-haspopup="menu" aria-expanded="false" title="إجراءات المدرس" aria-label="إجراءات المدرس">⋮</button></div></td>
       </tr>`).join('')}</tbody>
     </table></div></div>
   </div>`;
@@ -6018,33 +6278,7 @@ function adminTeachers(ctx) {
         });
       });
 
-      root.querySelectorAll('[data-move]').forEach((btn) => btn.addEventListener('click', () => {
-        const t = rows.find((x) => String(x.id) === String(btn.dataset.move));
-        if (!t) return;
-        const options = store.administrations().map((a) => {
-          const list = schools.filter((s) => String(s.administration_id) === String(a.id));
-          if (!list.length) return '';
-          return `<optgroup label="${esc(a.name)}">${list.map((s) => `<option value="${s.id}" ${String(s.id) === String(t.school_id) ? 'disabled' : ''}>${esc(schoolLabel(s))}${String(s.id) === String(t.school_id) ? ' (المدرسة الحالية)' : ''}</option>`).join('')}</optgroup>`;
-        }).join('');
-        modal(`نقل مدرس — ${t.name}`, `
-          <form id="f-move">
-            <p class="muted" style="margin:0 0 10px">المدرسة الحالية: <b>${esc(t.school_name || 'بدون مدرسة')}</b> — التخصص: ${esc(t.specialty_name || '—')}</p>
-            <div class="field" style="margin-bottom:12px"><label>المدرسة الجديدة <span class="req">*</span></label>
-              <select name="school_id" required><option value="">— اختر المدرسة —</option>${options}</select></div>
-            <p class="hint" style="margin:0 0 12px">السجل والمتابعات السابقة بتفضل زي ما هي، بيتغيّر مكان المدرس بس.</p>
-            <button class="btn btn-primary" type="submit">تأكيد النقل</button>
-          </form>`, (body, close) => {
-          body.querySelector('#f-move').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const fd = new FormData(e.target);
-            if (!fd.get('school_id')) return;
-            try {
-              await store.moveTeacher(t.id, fd.get('school_id'));
-              close(); toast('تم نقل المدرس'); ctx.refresh();
-            } catch (err) { toast(err.message, 'bad'); }
-          });
-        });
-      }));
+      wireTeacherMenus(root, user, ctx);
     },
   };
 }
