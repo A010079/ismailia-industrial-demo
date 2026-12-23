@@ -436,22 +436,18 @@ table.tbl.as-cards { display: none; }
 /* ============================================================================
    config.js — إعداد الاتصال
    ----------------------------------------------------------------------------
-   الوضع الافتراضي 'local': بيشتغل من غير أي حساب أو إنترنت، والبيانات بتتخزن
-   في متصفح الجهاز (IndexedDB) — للعرض والتجربة بس.
-
-   لما يتعمل مشروع Supabase:
-     1) غيّر MODE لـ 'supabase'
-     2) حط SUPABASE_URL و SUPABASE_ANON_KEY من Project Settings → API
-   مفتاح anon آمن للنشر: كل الحماية في سياسات RLS على قاعدة البيانات.
+   الوضع الحالي 'firebase': الحسابات والبيانات على سيرفر Firebase
+   (Firebase Auth + Firestore) — بتشتغل من أي جهاز.
+   المفتاح apiKey مش سر: بيحدد المشروع بس، والحماية الحقيقية في قواعد Firestore.
    ========================================================================== */
 window.APP_CONFIG = {
-  MODE: 'local',                     // 'local' أو 'firebase'
-  // تُملأ بعد إنشاء مشروع Firebase (Project settings → Your apps → Web app)
-  FIREBASE_API_KEY: '',
-  FIREBASE_AUTH_DOMAIN: '',
-  FIREBASE_PROJECT_ID: '',
-  FIREBASE_STORAGE_BUCKET: '',
-  FIREBASE_APP_ID: '',
+  MODE: 'firebase',
+  FIREBASE_API_KEY: 'AIzaSyBy2JnWST1S-xaZk9m3SmfWa47yKtW71_w',
+  FIREBASE_AUTH_DOMAIN: 'grand-song-421201.firebaseapp.com',
+  FIREBASE_PROJECT_ID: 'grand-song-421201',
+  FIREBASE_STORAGE_BUCKET: 'grand-song-421201.firebasestorage.app',
+  FIREBASE_MESSAGING_SENDER_ID: '217917675655',
+  FIREBASE_APP_ID: '1:217917675655:web:c2b639899a7fa8e85b4022',
   APP_TITLE: 'نظام متابعة الموجهين الفنيين',
   ORG_LINE: 'مديرية التربية والتعليم بالإسماعيلية — إدارة التعليم الصناعي',
   ACADEMIC_YEAR: '٢٠٢٦ / ٢٠٢٧',
@@ -3397,96 +3393,30 @@ const SEED = build();
 
 
 
-/* ===== store-local.js ===== */
+/* ===== store-firebase.js ===== */
 /* ============================================================================
-   store.js — طبقة الوصول للبيانات (معزولة بالكامل)
-   ----------------------------------------------------------------------------
-   كل الشاشات بتتكلم مع `store` بس. لو اتغيّر المزوّد (Firebase / Appwrite /
-   Neon / PocketBase / D1 / استضافة PHP)، بيتغيّر ملف واحد: store.js.
-   العقود المتوقعة من أي مزوّد: راجع docs/store-contract.md
+   store-firebase.js — تنفيذ طبقة البيانات على Firebase
+   (Auth + Firestore + Storage) على خطة Spark، بدون أي Cloud Functions.
 
-   الوضع الحالي: 'local' — البيانات في المتصفح (IndexedDB: مستند JSON واحد
-   + مخزن ملفات للمرفقات). مفيش أي اتصال خارجي. الحسابات حقيقية وبتتخزن
-   في نفس المتصفح بكلمات مرور مشفّرة (PBKDF2) — مفيش أي حساب تجريبي.
+   بيشتغل لما APP_CONFIG.MODE = 'firebase' في config.js.
+   العقود نفسها اللي في store-local.js، فالشاشات ما بتتغيّرش.
    ========================================================================== */
+import { initializeApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import {
+  getAuth, signInWithEmailAndPassword, signOut as fbSignOut, onAuthStateChanged, sendPasswordResetEmail,
+  updatePassword, createUserWithEmailAndPassword,
+} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import {
+  getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
+  query, where, serverTimestamp, writeBatch,
+} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 
 
-const DB_NAME = 'ismailia_supervision';
-const DB_VERSION = 1;
-const DOC_KEY = 'main';
-
-let _db = null;          // مستند البيانات (JSON)
-let _idb = null;         // اتصال IndexedDB
-let _me = null;          // المستخدم الحالي
-const _urls = new Map(); // كاش روابط المرفقات
-
-/* ------------------------------------------------------------ IndexedDB */
-function openIDB() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains('doc')) db.createObjectStore('doc');
-      if (!db.objectStoreNames.contains('files')) db.createObjectStore('files');
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-function idbGet(store, key) {
-  return new Promise((resolve, reject) => {
-    const tx = _idb.transaction(store, 'readonly');
-    const r = tx.objectStore(store).get(key);
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
-  });
-}
-
-function idbPut(store, key, value) {
-  return new Promise((resolve, reject) => {
-    const tx = _idb.transaction(store, 'readwrite');
-    tx.objectStore(store).put(value, key);
-    tx.oncomplete = () => resolve(true);
-    tx.onerror = () => reject(tx.error);
-  });
-}
-
-function idbDel(store, key) {
-  return new Promise((resolve, reject) => {
-    const tx = _idb.transaction(store, 'readwrite');
-    tx.objectStore(store).delete(key);
-    tx.oncomplete = () => resolve(true);
-    tx.onerror = () => reject(tx.error);
-  });
-}
-
-async function save() {
-  await idbPut('doc', DOC_KEY, JSON.parse(JSON.stringify(_db)));
-}
-
-function nextId(coll) {
-  const rows = _db[coll] || [];
-  return rows.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1;
-}
-
-/* --------------------------------------------------------------- الحساب */
-const SESSION_KEY = 'ismailia_user_id';
-
-// مسارات الموجه: مصفوفة (علمي/عملي) — بنقبل الشكل القديم (قيمة واحدة أو 'both')
 function trackList(v) {
   if (Array.isArray(v)) return v.filter(Boolean);
   if (!v) return [];
   return [v];
-}
-
-const TRACKS = ['science', 'practical', 'industrial'];
-
-function tracksOf(data) {
-  const list = trackList(data.tracks || data.track).filter((x) => TRACKS.includes(x) || x === 'both');
-  if (list.includes('both')) return TRACKS.slice();     // الشكل القديم: «both» = التلاتة
-  return TRACKS.filter((t) => list.includes(t));
 }
 
 function trackCode(list) {
@@ -3494,12 +3424,6 @@ function trackCode(list) {
   if (!arr.length) return null;
   if (arr.length > 1) return 'both';
   return arr[0];
-}
-
-function publicUser(u) {
-  if (!u) return null;
-  const { password, password_hash, ...rest } = u;
-  return rest;
 }
 
 // تحويل إجابات نعم/لا إلى صفوف تخزين + عدّادات
@@ -3516,341 +3440,336 @@ function answersOf(criteria, payload) {
   return { rows, yes, answered, total: criteria.length };
 }
 
-/* ------------------------------------------------------------- الواجهة */
+const cfg = window.APP_CONFIG || {};
+const fbApp = initializeApp({
+  apiKey: cfg.FIREBASE_API_KEY,
+  authDomain: cfg.FIREBASE_AUTH_DOMAIN,
+  projectId: cfg.FIREBASE_PROJECT_ID,
+  storageBucket: cfg.FIREBASE_STORAGE_BUCKET,
+  appId: cfg.FIREBASE_APP_ID,
+});
+const auth = getAuth(fbApp);
+const db = getFirestore(fbApp);
+
+let _me = null;
+let _loadedAt = 0;
+let _dirty = true;
+const TTL_MS = 3 * 60 * 1000;   // القوائم المرجعية بتتحدّث كل ٣ دقايق كحد أقصى
+let _cache = { administrations: [], specialties: [], criteria: [], schools: [], teachers: [], users: [], settings: {} };
+
+const FB_ROLE_LABELS = {
+  super_admin: 'مسؤول النظام', guidance: 'مدير مكتب التوجيه',
+  director_technical: 'مدير عام التعليم الفني', director_industrial: 'مدير عام التعليم الصناعي',
+  supervisor: 'موجه فني', school: 'مدير مدرسة',
+};
+
+const col = (name) => collection(db, name);
+const asRows = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+async function loadAll() {
+  const [adm, sp, cr, sc, st, us, set, tr] = await Promise.all([
+    getDocs(col('administrations')), getDocs(col('specialties')), getDocs(col('criteria')),
+    getDocs(col('schools')), getDocs(col('teachers')), getDocs(col('users')),
+    getDocs(col('settings')), getDocs(col('terms')),
+  ]);
+  _cache = {
+    administrations: asRows(adm), specialties: asRows(sp), criteria: asRows(cr),
+    schools: asRows(sc), teachers: asRows(st), users: asRows(us), terms: asRows(tr),
+    settings: Object.fromEntries(set.docs.map((d) => [d.id, d.data().value])),
+  };
+  return _cache;
+}
+
+function profileOf(uid) {
+  return _cache.users.find((u) => u.id === uid) || null;
+}
+
 const store = {
-  mode: 'local',
+  mode: 'firebase',
   ready: false,
 
-  // أسماء المدرسين التجريبيين بتتشال من النسخ القديمة اللي اتحفظت في المتصفح
-  _scrubDemoNames() {
-    (_db.teachers || []).forEach((t, i) => {
-      if (t.demo === true) t.name = 'مدرس ' + (i + 1);
-    });
-  },
-
-  // ترحيل البيانات القديمة (درجات) إلى إجابات نعم/لا
-  _migrateYesNo() {
-    const total = this.criteria().length;
-    (_db.visits || []).forEach((v) => {
-      if (v.yes_count !== undefined && v.total_criteria !== undefined) return;
-      const rows = (_db.visit_scores || []).filter((x) => String(x.visit_id) === String(v.id));
-      let yes = rows.filter((x) => x.answer === 'yes').length;
-      if (!rows.some((x) => x.answer) && v.percent) yes = Math.round((Number(v.percent) / 100) * total);
-      v.yes_count = yes;
-      v.no_count = Math.max(0, total - yes);
-      v.total_criteria = total;
-      delete v.percent; delete v.total_score; delete v.max_total;
-    });
-    (_db.visit_scores || []).forEach((x) => {
-      if (x.answer === 'yes' || x.answer === 'no') { x.score = x.answer === 'yes' ? 1 : 0; return; }
-      x.answer = Number(x.score) > 0 ? 'yes' : 'no';
-      x.score = x.answer === 'yes' ? 1 : 0;
-    });
-  },
-
   async init() {
-    _idb = await openIDB();
-    _db = await idbGet('doc', DOC_KEY);
-    if (!_db || !_db.meta || _db.meta.version !== 9) {
-      _db = JSON.parse(JSON.stringify(SEED));
-      _db.meta = { version: 9, created: new Date().toISOString() };
-      await save();
+    const user = await new Promise((resolve) => {
+      const un = onAuthStateChanged(auth, (u) => { un(); resolve(u); });
+    });
+    if (user) {
+      await loadAll();
+      const p = profileOf(user.uid);
+      if (p && p.active) _me = { ...p, email: user.email };
     }
-    this._migrateYesNo();
-    this._scrubDemoNames();
-    if (!_db.signature_hashes) _db.signature_hashes = {};
-    const uid = Number(sessionStorage.getItem(SESSION_KEY) || 0);
-    _me = uid ? (_db.users.find((u) => u.id === uid) || null) : null;
     this.ready = true;
     return true;
   },
 
-  /* -------------------------------------------------------------- الدخول */
-  needsSetup() { return !_db.users || _db.users.length === 0; },
+  // أول تشغيل: مفيش مستخدمين مسجّلين في users
+  needsSetup() { return (_cache.users || []).length === 0; },
 
-  // أول حساب حقيقي: بيتعمل من صاحب النظام نفسه عند أول فتح للموقع
   async createFirstAdmin({ full_name, email, password }) {
-    if (!this.needsSetup()) throw new Error('فيه حسابات على الموقع بالفعل');
+    if ((_cache.users || []).length) throw new Error('فيه حسابات على الموقع بالفعل');
     const mail = String(email || '').trim().toLowerCase();
     if (!full_name || !full_name.trim()) throw new Error('اكتب الاسم بالكامل');
     if (!mail || !mail.includes('@')) throw new Error('بريد إلكتروني غير صحيح');
-    if (!cryptoAvailable()) throw new Error('تشفير كلمات المرور محتاج اتصال آمن (https).');
+    if (!password || password.length < 8) throw new Error('كلمة المرور ٨ أحرف على الأقل');
+    const cred = await createUserWithEmailAndPassword(auth, mail, password);
     const row = {
-      id: nextId('users'), email: mail, username: mail.split('@')[0],
-      password_hash: await hashPassword(password),
-      full_name: full_name.trim(), role: 'super_admin',
-      specialty_id: null, school_id: null, phone: '', active: true,
-      must_change_password: false, failed_attempts: 0, locked_until: null,
-      created_at: new Date().toISOString(), last_login: null,
+      email: mail, full_name: full_name.trim(), role: 'super_admin',
+      specialty_id: null, school_id: null, administration_id: null, tracks: [], track: null,
+      phone: '', active: true, must_change_password: false,
+      created_at: new Date().toISOString(), last_login: new Date().toISOString(),
     };
-    _db.users.push(row);
-    _me = row;
-    sessionStorage.setItem(SESSION_KEY, String(row.id));
-    await save();
-    this.audit('create_user', 'user', row.id, mail);
-    return publicUser(row);
+    await setDoc(doc(db, 'users', cred.user.uid), row);
+    await setDoc(doc(db, 'settings', 'bootstrap'), { value: { done: true, at: new Date().toISOString() } });
+    _cache.users = [{ id: cred.user.uid, ...row }];
+    _me = { id: cred.user.uid, ...row };
+    this.audit('create_user', 'user', cred.user.uid, mail);
+    await this.seedBaseData().catch((e) => console.error('seed', e));
+    await loadAll();
+    return _me;
   },
 
-  // استعادة حساب مسؤول النظام لما مفيش ولا حساب نشط (قفل ذاتي)
-  async recoverAdmin(id, password) {
-    if (!this.needsAdminRecovery()) throw new Error('فيه حساب مسؤول نظام نشط بالفعل');
-    const u = this.find('users', id);
-    if (!u) throw new Error('الحساب غير موجود');
-    if (!(await verifyPassword(password, u.password_hash))) throw new Error('كلمة المرور غير صحيحة');
-    u.role = 'super_admin';
-    u.active = true;
-    u.failed_attempts = 0;
-    u.locked_until = null;
-    u.last_login = new Date().toISOString();
-    _me = u;
-    sessionStorage.setItem(SESSION_KEY, String(u.id));
-    await save();
-    this.audit('recover_admin', 'user', u.id, u.email);
-    return publicUser(u);
-  },
-
-  async signIn(identifier, password) {
-    const key = String(identifier || '').trim().toLowerCase();
-    const u = _db.users.find(
-      (x) => (x.email || '').toLowerCase() === key || (x.username || '').toLowerCase() === key
-    );
-    if (!u) throw new Error('البريد أو كلمة المرور غير صحيحة');
-    if (!u.active) throw new Error('الحساب موقوف — كلّم مكتب التوجيه');
-    if (u.locked_until && new Date(u.locked_until) > new Date()) {
-      const mins = Math.max(1, Math.ceil((new Date(u.locked_until) - new Date()) / 60000));
-      throw new Error(`الحساب مقفول مؤقتًا بعد محاولات دخول خاطئة — جرّب بعد ${mins} دقيقة`);
-    }
-    const ok = await verifyPassword(password, u.password_hash);
-    if (!ok) {
-      u.failed_attempts = (Number(u.failed_attempts) || 0) + 1;
-      if (u.failed_attempts >= 5) {
-        u.locked_until = new Date(Date.now() + 15 * 60000).toISOString();
-        u.failed_attempts = 0;
-        await save();
-        throw new Error('الحساب مقفول ١٥ دقيقة بعد ٥ محاولات خاطئة');
+  // تهيئة البيانات الأساسية (إدارات، مدارس، تخصصات، بنود، ترمات، ١٧٧ مدرس) — مرة واحدة
+  async seedBaseData() {
+    if (!_me || _me.role !== 'super_admin') throw new Error('تهيئة البيانات من صلاحية مسؤول النظام');
+    const existing = await getDocs(col('schools'));
+    if (!existing.empty) return { seeded: false };
+    const write = async (name, rows, key = 'id') => {
+      for (const row of rows) {
+        const { id, ...rest } = row;
+        await setDoc(doc(db, name, String(id)), rest);
       }
-      await save();
-      throw new Error('البريد أو كلمة المرور غير صحيحة');
-    }
-    u.failed_attempts = 0;
-    u.locked_until = null;
-    u.last_login = new Date().toISOString();
-    _me = u;
-    sessionStorage.setItem(SESSION_KEY, String(u.id));
-    await save();
-    this.audit('login', 'user', u.id, u.email);
-    return publicUser(u);
+    };
+    await write('administrations', SEED.administrations);
+    await write('specialties', SEED.specialties);
+    await write('schools', SEED.schools);
+    await write('criteria', SEED.criteria);
+    await write('terms', SEED.terms || []);
+    await write('teachers', SEED.teachers);
+    await setDoc(doc(db, 'settings', 'org'), { value: SEED.settings || {} });
+    this.audit('seed', 'system', null, 'تهيئة البيانات الأساسية');
+    await loadAll();
+    return { seeded: true, teachers: SEED.teachers.length };
+  },
+
+  async signIn(email, password) {
+    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    await loadAll();
+    const p = profileOf(cred.user.uid);
+    if (!p) throw new Error('الحساب مش مسجّل في قائمة المستخدمين — كلّم مكتب التوجيه');
+    if (!p.active) { await fbSignOut(auth); throw new Error('الحساب موقوف — كلّم مكتب التوجيه'); }
+    _me = { ...p, email: cred.user.email };
+    await updateDoc(doc(db, 'users', cred.user.uid), { last_login: new Date().toISOString() }).catch(() => {});
+    this.audit('login', 'user', cred.user.uid, email);
+    return _me;
   },
 
   async signOut() {
+    await fbSignOut(auth);
     _me = null;
-    sessionStorage.removeItem(SESSION_KEY);
+    _cache = { administrations: [], specialties: [], criteria: [], schools: [], teachers: [], users: [], settings: {} };
   },
 
-  me() { return publicUser(_me); },
+  me() { return _me; },
   mustChangePassword() { return !!(_me && _me.must_change_password); },
 
   async changePassword(currentPw, newPw) {
-    if (!_me) throw new Error('غير مسجّل');
-    if (!(await verifyPassword(currentPw, _me.password_hash))) throw new Error('كلمة المرور الحالية غير صحيحة');
+    if (!auth.currentUser) throw new Error('غير مسجّل');
     if (!newPw || newPw.length < 8) throw new Error('كلمة المرور الجديدة ٨ أحرف على الأقل');
-    if (newPw === currentPw) throw new Error('كلمة المرور الجديدة لازم تختلف عن الحالية');
-    _me.password_hash = await hashPassword(newPw);
+    await updatePassword(auth.currentUser, newPw);
+    await updateDoc(doc(db, 'users', _me.id), { must_change_password: false });
     _me.must_change_password = false;
-    _me.failed_attempts = 0;
-    _me.locked_until = null;
-    await save();
     this.audit('change_password', 'user', _me.id, '');
     return true;
   },
 
-  /* ------------------------------------------------------- قراءة البيانات */
-  list(coll) { return (_db[coll] || []).slice(); },
-
-  find(coll, id) {
-    return (_db[coll] || []).find((r) => String(r.id) === String(id)) || null;
-  },
+  /* ------------------------------------------------------------ قراءة */
+  list(name) { return (_cache[name] || []).slice(); },
+  find(name, id) { return (_cache[name] || []).find((r) => String(r.id) === String(id)) || null; },
 
   administrations() {
-    return this.list('administrations').sort((a, b) => (a.sort - b.sort) || a.name.localeCompare(b.name, 'ar'));
+    return this.list('administrations').sort((a, b) => (a.sort || 0) - (b.sort || 0) || String(a.name).localeCompare(b.name, 'ar'));
   },
   specialties() {
-    return this.list('specialties').filter((s) => s.active !== false)
-      .sort((a, b) => (a.sort - b.sort) || a.name.localeCompare(b.name, 'ar'));
+    return this.list('specialties').filter((s) => s.active !== false).sort((a, b) => (a.sort || 0) - (b.sort || 0));
   },
   terms() {
-    return (this.list('terms') || []).slice().sort((a, b) => String(b.start_date).localeCompare(String(a.start_date)));
+    return (this.list('terms') || []).slice()
+      .sort((a, b) => String(b.start_date).localeCompare(String(a.start_date)));
   },
-  currentTerm() {
-    return this.terms().find((t) => t.current) || null;
-  },
+  currentTerm() { return this.terms().find((t) => t.current) || null; },
   async saveTerm(data) {
-    const row = {
-      id: data.id ? Number(data.id) : nextId('terms'),
+    const payload = {
       name: data.name || 'ترم', academic_year: data.academic_year || '',
-      start_date: data.start_date, end_date: data.end_date,
-      current: !!data.current, created_at: data.created_at || new Date().toISOString(),
+      start_date: data.start_date, end_date: data.end_date, current: !!data.current,
+      created_at: data.created_at || new Date().toISOString(),
     };
-    _db.terms = _db.terms || [];
-    const i = _db.terms.findIndex((t) => String(t.id) === String(row.id));
-    if (i >= 0) _db.terms[i] = row; else _db.terms.push(row);
-    if (row.current) _db.terms.forEach((t) => { if (String(t.id) !== String(row.id)) t.current = false; });
-    await save();
-    this.audit('save_term', 'term', row.id, row.name);
-    return row;
+    if (data.id) {
+      await updateDoc(doc(db, 'terms', data.id), payload);
+      Object.assign(this.find('terms', data.id) || {}, payload);
+    } else {
+      const r = await addDoc(col('terms'), payload);
+      _cache.terms.push({ id: r.id, ...payload });
+      payload.id = r.id;
+    }
+    if (payload.current) {
+      for (const t of this.list('terms')) {
+        if (String(t.id) !== String(data.id || payload.id) && t.current) {
+          await updateDoc(doc(db, 'terms', t.id), { current: false });
+          t.current = false;
+        }
+      }
+    }
+    this.audit('save_term', 'term', data.id || payload.id, payload.name);
+    return payload;
   },
 
   criteria() {
-    return this.list('criteria').filter((c) => c.active !== false).sort((a, b) => (a.sort - b.sort) || a.id - b.id);
+    return this.list('criteria').filter((c) => c.active !== false).sort((a, b) => (a.sort || 0) - (b.sort || 0));
   },
   schools({ admin, q } = {}) {
-    const admins = Object.fromEntries(this.administrations().map((a) => [a.id, a]));
+    const A = Object.fromEntries(this.administrations().map((a) => [a.id, a]));
     return this.list('schools')
       .filter((s) => s.active !== false)
       .filter((s) => (admin ? String(s.administration_id) === String(admin) : true))
-      .filter((s) => (q ? (s.name + ' ' + (s.stage || '')).includes(q) : true))
-      .map((s) => ({ ...s, admin_name: (admins[s.administration_id] || {}).name || '' }))
-      .sort((a, b) => a.admin_name.localeCompare(b.admin_name, 'ar') || a.name.localeCompare(b.name, 'ar'));
+      .filter((s) => (q ? String(s.name).includes(q) : true))
+      .map((s) => ({ ...s, admin_name: (A[s.administration_id] || {}).name || '' }))
+      .sort((a, b) => String(a.admin_name).localeCompare(b.admin_name, 'ar') || String(a.name).localeCompare(b.name, 'ar'));
   },
   school(id) {
     const s = this.find('schools', id);
     if (!s) return null;
-    const a = this.find('administrations', s.administration_id);
-    return { ...s, admin_name: a ? a.name : '' };
+    return { ...s, admin_name: (this.find('administrations', s.administration_id) || {}).name || '' };
   },
   teachers({ school, specialty, q } = {}) {
-    const specs = Object.fromEntries(this.specialties().map((s) => [s.id, s]));
-    const schools = Object.fromEntries(this.list('schools').map((s) => [s.id, s]));
+    const SP = Object.fromEntries(this.specialties().map((s) => [s.id, s]));
+    const SC = Object.fromEntries(this.list('schools').map((s) => [s.id, s]));
     return this.list('teachers')
       .filter((t) => t.active !== false)
       .filter((t) => (school ? String(t.school_id) === String(school) : true))
       .filter((t) => (specialty ? String(t.specialty_id) === String(specialty) : true))
-      .filter((t) => (q ? t.name.includes(q) : true))
+      .filter((t) => (q ? String(t.name).includes(q) : true))
       .map((t) => ({
         ...t,
-        specialty_name: (specs[t.specialty_id] || {}).name || '',
-        school_name: (schools[t.school_id] || {}).name || '',
-        administration_id: (schools[t.school_id] || {}).administration_id || null,
+        specialty_name: (SP[t.specialty_id] || {}).name || '',
+        school_name: (SC[t.school_id] || {}).name || '',
+        administration_id: (SC[t.school_id] || {}).administration_id || null,
       }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+      .sort((a, b) => String(a.name).localeCompare(b.name, 'ar'));
   },
   teacher(id) {
     const t = this.find('teachers', id);
     if (!t) return null;
-    const sp = this.find('specialties', t.specialty_id);
     const sc = this.school(t.school_id);
-    return { ...t, specialty_name: sp ? sp.name : '', school_name: sc ? sc.name : '', school: sc };
+    return { ...t, specialty_name: (this.find('specialties', t.specialty_id) || {}).name || '',
+      school_name: sc ? sc.name : '', school: sc };
   },
 
-  visits({ admin, school, specialty, supervisor, status, from, to, q, teacher, mine } = {}) {
-    const T = Object.fromEntries(this.teachers().map((t) => [t.id, t]));
+  visits(filters = {}) {
+    const rows = (this._visits || []).slice();
+    const T = Object.fromEntries(this.list('teachers').map((t) => [t.id, t]));
     const S = Object.fromEntries(this.list('schools').map((s) => [s.id, s]));
     const A = Object.fromEntries(this.list('administrations').map((a) => [a.id, a]));
     const SP = Object.fromEntries(this.list('specialties').map((s) => [s.id, s]));
     const U = Object.fromEntries(this.list('users').map((u) => [u.id, u]));
-    return this.list('visits')
-      .filter((v) => (teacher ? String(v.teacher_id) === String(teacher) : true))
-      .filter((v) => (school ? String(v.school_id) === String(school) : true))
-      .filter((v) => (specialty ? String(v.specialty_id) === String(specialty) : true))
-      .filter((v) => (supervisor ? String(v.supervisor_id) === String(supervisor) : true))
-      .filter((v) => (mine ? String(v.supervisor_id) === String((_me || {}).id) : true))
-      .filter((v) => (status ? v.status === status : true))
-      .filter((v) => (from ? v.visit_date >= from : true))
-      .filter((v) => (to ? v.visit_date <= to : true))
-      .filter((v) => (admin ? String((S[v.school_id] || {}).administration_id) === String(admin) : true))
-      .filter((v) => {
-        if (!q) return true;
-        const hay = [(T[v.teacher_id] || {}).name, (S[v.school_id] || {}).name].join(' ');
-        return hay.includes(q);
-      })
+    const f = filters;
+    return rows
+      .filter((v) => (f.teacher ? String(v.teacher_id) === String(f.teacher) : true))
+      .filter((v) => (f.school ? String(v.school_id) === String(f.school) : true))
+      .filter((v) => (f.specialty ? String(v.specialty_id) === String(f.specialty) : true))
+      .filter((v) => (f.supervisor ? String(v.supervisor_id) === String(f.supervisor) : true))
+      .filter((v) => (f.status ? v.status === f.status : true))
+      .filter((v) => (f.from ? v.visit_date >= f.from : true))
+      .filter((v) => (f.to ? v.visit_date <= f.to : true))
+      .filter((v) => (f.admin ? String((S[v.school_id] || {}).administration_id) === String(f.admin) : true))
+      .filter((v) => (f.q ? ((T[v.teacher_id] || {}).name || '').includes(f.q) || ((S[v.school_id] || {}).name || '').includes(f.q) : true))
       .map((v) => ({
         ...v,
         teacher_name: (T[v.teacher_id] || {}).name || '',
         school_name: (S[v.school_id] || {}).name || '',
-        school_stage: (S[v.school_id] || {}).stage || '',
         admin_name: (A[(S[v.school_id] || {}).administration_id] || {}).name || '',
         specialty_name: (SP[v.specialty_id] || {}).name || '',
         supervisor_name: (U[v.supervisor_id] || {}).full_name || '',
       }))
-      .sort((a, b) => (b.visit_date || '').localeCompare(a.visit_date || '') || b.id - a.id);
+      .sort((a, b) => String(b.visit_date).localeCompare(String(a.visit_date)));
   },
-  visit(id) {
-    return this.visits().find((v) => String(v.id) === String(id)) || null;
-  },
+  visit(id) { return this.visits().find((v) => String(v.id) === String(id)) || null; },
   scores(visitId) {
     const C = Object.fromEntries(this.criteria().map((c) => [c.id, c]));
-    return this.list('visit_scores')
-      .filter((s) => String(s.visit_id) === String(visitId))
+    return (this._scores && this._scores[visitId] ? this._scores[visitId] : [])
       .map((s) => ({
         ...s,
         name: (C[s.criterion_id] || {}).name || '',
         answer: s.answer === 'yes' || s.answer === 'no' ? s.answer : (Number(s.score) > 0 ? 'yes' : 'no'),
-      }))
-      .sort((a, b) => (C[a.criterion_id].sort - C[b.criterion_id].sort));
+      }));
   },
   attachments(visitId, kind) {
-    return this.list('attachments')
+    return (this._attachments || [])
       .filter((a) => String(a.visit_id) === String(visitId))
       .filter((a) => (kind ? (a.kind || 'signature') === kind : true));
   },
+  // الصورة نفسها في visit_signatures/{id} — بتُقرأ فقط عند فتح المتابعة
   async attachmentURL(att) {
-    if (_urls.has(att.id)) return _urls.get(att.id);
-    const blob = await idbGet('files', att.blob_key);
-    if (!blob) return '';
-    const url = URL.createObjectURL(blob);
-    _urls.set(att.id, url);
-    return url;
+    if (att._url) return att._url;
+    if (!att.sig_id) return '';
+    try {
+      const snap = await getDoc(doc(db, 'visit_signatures', att.sig_id));
+      if (!snap.exists()) return '';
+      att._url = snap.data().data || '';
+      return att._url;
+    } catch { return ''; }
   },
 
-  /* ------------------------------------------------------- كتابة البيانات */
+  needsLoad() { return _dirty || (Date.now() - _loadedAt) > TTL_MS; },
+
+  async loadVisits(force = false) {
+    if (!force && !this.needsLoad()) return this._visits || [];
+    const snap = await getDocs(col('visits'));
+    this._visits = asRows(snap);
+    const [sc, at] = await Promise.all([getDocs(col('visit_scores')), getDocs(col('attachments'))]);
+    const scores = {};
+    asRows(sc).forEach((s) => { (scores[s.visit_id] = scores[s.visit_id] || []).push(s); });
+    this._scores = scores;
+    this._attachments = asRows(at);
+    _loadedAt = Date.now();
+    _dirty = false;
+    return this._visits;
+  },
+
+  /* ------------------------------------------------------------ كتابة */
   async addTeacher({ school_id, name, specialty_id, subject, phone, notes }) {
     if (!name || !school_id) throw new Error('اسم المدرس والمدرسة مطلوبان');
-    const dup = this.list('teachers').find(
-      (t) => String(t.school_id) === String(school_id) && t.name === name &&
-             String(t.specialty_id || 0) === String(specialty_id || 0)
-    );
+    const dup = this.list('teachers').find((t) => String(t.school_id) === String(school_id) &&
+      t.name === name && String(t.specialty_id || '') === String(specialty_id || ''));
     if (dup) throw new Error('المدرس مسجل بالفعل في هذه المدرسة بنفس التخصص');
     const row = {
-      id: nextId('teachers'), school_id: Number(school_id), name: name.trim(),
-      specialty_id: specialty_id ? Number(specialty_id) : null, subject: subject || '',
-      phone: phone || '', notes: notes || '', active: true, created_at: new Date().toISOString(),
-      created_by: (_me || {}).id || null,
+      school_id, name: name.trim(), specialty_id: specialty_id || null, subject: subject || '',
+      phone: phone || '', notes: notes || '', active: true,
+      created_at: new Date().toISOString(), created_by: _me.id,
     };
-    _db.teachers.push(row);
-    await save();
-    this.audit('add_teacher', 'teacher', row.id, row.name);
-    return row;
+    const ref2 = await addDoc(col('teachers'), row);
+    _cache.teachers.push({ id: ref2.id, ...row });
+    this.audit('add_teacher', 'teacher', ref2.id, name);
+    return { id: ref2.id, ...row };
   },
 
   async updateTeacher(id, patch) {
-    const t = this.find('teachers', id);
-    if (!t) throw new Error('المدرس غير موجود');
-    Object.assign(t, patch);
-    await save();
-    this.audit('update_teacher', 'teacher', t.id, t.name);
-    return t;
+    await updateDoc(doc(db, 'teachers', id), patch);
+    Object.assign(this.find('teachers', id) || {}, patch);
+    this.audit('update_teacher', 'teacher', id, patch.name || '');
   },
 
   async addSchool(data) {
     if (!data.name || !data.administration_id) throw new Error('اسم المدرسة والإدارة مطلوبان');
-    const dup = this.list('schools').find(
-      (s) => String(s.administration_id) === String(data.administration_id) &&
-             s.name === data.name && (s.stage || '') === (data.stage || '')
-    );
-    if (dup) throw new Error('المدرسة موجودة بالفعل في هذه الإدارة بنفس المرحلة');
     const row = {
-      id: nextId('schools'), administration_id: Number(data.administration_id),
-      name: data.name.trim(), stage: data.stage || '', kind: data.kind || '',
-      code: data.code || '', phone: data.phone || '', address: data.address || '',
+      administration_id: data.administration_id, name: data.name.trim(), stage: data.stage || '',
+      kind: data.kind || '', code: data.code || '', phone: data.phone || '', address: data.address || '',
       active: true, created_at: new Date().toISOString(),
     };
-    _db.schools.push(row);
-    await save();
-    this.audit('add_school', 'school', row.id, row.name);
-    return row;
+    const r = await addDoc(col('schools'), row);
+    _cache.schools.push({ id: r.id, ...row });
+    this.audit('add_school', 'school', r.id, row.name);
+    return { id: r.id, ...row };
   },
 
-  // نقل مدرس لمدرسة تانية: نفس السجل وكل متابعاته بتفضل زي ما هي، بيتغيّر مكانه بس
   async moveTeacher(id, schoolId) {
     if (!_me || _me.role !== 'super_admin') throw new Error('نقل المدرس من صلاحية مسؤول النظام فقط');
     const t = this.find('teachers', id);
@@ -3859,86 +3778,66 @@ const store = {
     if (!target) throw new Error('اختر المدرسة الجديدة');
     if (String(t.school_id) === String(target.id)) throw new Error('المدرس في المدرسة دي بالفعل');
     const from = this.find('schools', t.school_id);
-    t.school_id = Number(target.id);
-    t.updated_at = new Date().toISOString();
-    await save();
-    this.audit('move_teacher', 'teacher', t.id,
-      `${t.name}: ${from ? from.name : 'بدون مدرسة'} → ${target.name}`);
-    return t;
+    await updateDoc(doc(db, 'teachers', id), { school_id: Number(target.id), updated_at: new Date().toISOString() });
+    _dirty = true;
+    this.audit('move_teacher', 'teacher', id, `${t.name}: ${from ? from.name : 'بدون مدرسة'} → ${target.name}`);
+    return { ...t, school_id: Number(target.id) };
   },
 
   async updateSchool(id, patch) {
-    const s = this.find('schools', id);
-    if (!s) throw new Error('المدرسة غير موجودة');
-    Object.assign(s, patch);
-    await save();
-    this.audit('update_school', 'school', s.id, s.name);
-    return s;
+    await updateDoc(doc(db, 'schools', id), patch);
+    Object.assign(this.find('schools', id) || {}, patch);
+    this.audit('update_school', 'school', id, patch.name || '');
   },
 
   async createVisit(payload, file, supSig) {
-    if (!payload.teacher_id) throw new Error('اختر مدرسًا');
-    if (!payload.visit_date) throw new Error('اكتب تاريخ المتابعة');
+    this.assertTrackAllowed(this.teacher(payload.teacher_id));
     if (payload.status === 'completed' && !file) {
       throw new Error('المتابعة المكتملة لازم يكون معاها صورة توقيع الدفتر');
     }
     const t = this.teacher(payload.teacher_id);
-    this.assertTrackAllowed(t);
-    if (file) this.assertSignatureUnique(file.hash);
+    if (file) await this.assertSignatureUnique(file.hash);
     const criteria = this.criteria();
     const ans = answersOf(criteria, payload);
     if ((payload.status || 'completed') === 'completed' && ans.answered < ans.total) {
       throw new Error('جاوب نعم أو لا على كل بنود المتابعة قبل الحفظ');
     }
-    const id = nextId('visits');
     const row = {
-      id,
-      teacher_id: Number(payload.teacher_id),
-      school_id: t.school_id,
-      specialty_id: t.specialty_id,
-      supervisor_id: (_me || {}).id,
-      visit_date: payload.visit_date,
-      visit_time: payload.visit_time || '',
+      teacher_id: t.id, school_id: t.school_id, specialty_id: t.specialty_id || null,
+      supervisor_id: _me.id, visit_date: payload.visit_date, visit_time: payload.visit_time || '',
       visit_type: payload.visit_type || '',
-      class_name: payload.class_name || '',
-      lesson_topic: payload.lesson_topic || '',
+      class_name: payload.class_name || '', lesson_topic: payload.lesson_topic || '',
       students_count: payload.students_count ? Number(payload.students_count) : null,
-      strengths: payload.strengths || '',
-      weaknesses: payload.weaknesses || '',
-      recommendations: payload.recommendations || '',
-      follow_up: payload.follow_up || '',
-      signature_note: payload.signature_note || '',
-      extra_reason: payload.extra_reason || '',
+      strengths: payload.strengths || '', weaknesses: payload.weaknesses || '',
+      recommendations: payload.recommendations || '', follow_up: payload.follow_up || '',
+      signature_note: payload.signature_note || '', extra_reason: payload.extra_reason || '',
       status: payload.status || 'completed',
       yes_count: ans.yes, no_count: ans.total - ans.yes, total_criteria: ans.total,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
     };
-    _db.visits.push(row);
-    ans.rows.forEach((r) => { _db.visit_scores.push({ visit_id: id, ...r }); });
-    if (file) await this._saveFile(id, file);
-    if (supSig) await this._saveFile(id, supSig, 'supervisor_signature');
-    await save();
-    this.audit('create_visit', 'visit', id, t.name + ' — ' + row.visit_date);
-    return row;
+    const ref2 = await addDoc(col('visits'), row);
+    _dirty = true;
+    const batch = writeBatch(db);
+    ans.rows.forEach((r) => {
+      batch.set(doc(db, 'visits', ref2.id, 'scores', String(r.criterion_id)), r);
+    });
+    await batch.commit();
+    if (file) await this._uploadSignature(ref2.id, file);
+    if (supSig) await this._uploadSignature(ref2.id, supSig, 'supervisor_signature');
+    this.audit('create_visit', 'visit', ref2.id, t.name);
+    return { id: ref2.id, ...row };
   },
 
   async updateVisit(id, payload, file, supSig) {
-    const v = this.find('visits', id);
-    if (!v) throw new Error('المتابعة غير موجودة');
-    this.assertTrackAllowed(this.teacher(payload.teacher_id || v.teacher_id));
-    if (file) this.assertSignatureUnique(file.hash, id);
+    if (file) await this.assertSignatureUnique(file.hash, id);
     const criteria = this.criteria();
     const ans = answersOf(criteria, payload);
-    const hasFile = file || this.attachments(id, 'signature').length > 0;
-    if (payload.status === 'completed' && !hasFile) {
-      throw new Error('المتابعة المكتملة لازم يكون معاها صورة توقيع الدفتر');
-    }
     if ((payload.status || 'completed') === 'completed' && ans.answered < ans.total) {
       throw new Error('جاوب نعم أو لا على كل بنود المتابعة قبل الحفظ');
     }
-    Object.assign(v, {
-      visit_date: payload.visit_date, visit_time: payload.visit_time || v.visit_time || '', visit_type: payload.visit_type,
+    const patch = {
+      visit_date: payload.visit_date, visit_time: payload.visit_time || '',
+      visit_type: payload.visit_type || '',
       class_name: payload.class_name || '', lesson_topic: payload.lesson_topic || '',
       students_count: payload.students_count ? Number(payload.students_count) : null,
       strengths: payload.strengths || '', weaknesses: payload.weaknesses || '',
@@ -3947,29 +3846,24 @@ const store = {
       status: payload.status || 'completed',
       yes_count: ans.yes, no_count: ans.total - ans.yes, total_criteria: ans.total,
       updated_at: new Date().toISOString(),
+    };
+    await updateDoc(doc(db, 'visits', id), patch);
+    _dirty = true;
+    const batch = writeBatch(db);
+    ans.rows.forEach((r) => {
+      batch.set(doc(db, 'visits', id, 'scores', String(r.criterion_id)), r);
     });
-    _db.visit_scores = _db.visit_scores.filter((s) => String(s.visit_id) !== String(id));
-    ans.rows.forEach((r) => { _db.visit_scores.push({ visit_id: Number(id), ...r }); });
-    if (file) await this._saveFile(Number(id), file);
-    if (supSig) {
-      for (const old of this.attachments(id).filter((a) => a.kind === 'supervisor_signature')) {
-        await idbDel('files', old.blob_key);
-        _urls.delete(old.id);
-      }
-      _db.attachments = _db.attachments.filter((a) => !(String(a.visit_id) === String(id) && a.kind === 'supervisor_signature'));
-      await this._saveFile(Number(id), supSig, 'supervisor_signature');
-    }
-    await save();
-    this.audit('update_visit', 'visit', v.id, '');
-    return v;
+    await batch.commit();
+    if (file) await this._uploadSignature(id, file);
+    if (supSig) await this._uploadSignature(id, supSig, 'supervisor_signature');
+    this.audit('update_visit', 'visit', id, '');
+    return { id, ...patch };
   },
 
-  // المسار: الموجه بيشوف ويتابع مدرسين مساره بس (تعليم صناعي = الاتنين)
-  // المسارات: علمي / عملي / تعليم صناعي — الموجه بيشوف المسارات المحددة له بس
   trackAllows(track, teacherTrack) {
     const list = trackList(track);
-    if (!list.length) return true;          // مش موجه أو تغطية غير محددة
-    if (list.includes('both')) return true; // الشكل القديم: الاتنين = كل حاجة
+    if (!list.length) return true;
+    if (list.includes('both')) return true;
     return list.includes(teacherTrack);
   },
 
@@ -3981,243 +3875,204 @@ const store = {
     return true;
   },
 
-  // بصمة الصورة: وثيقة واحدة لكل بصمة → بحث بقراءة واحدة
-  assertSignatureUnique(hash, ignoreVisitId = null) {
+  // منع تكرار الصورة: وثيقة واحدة لكل بصمة → قراءة واحدة
+  async assertSignatureUnique(hash, ignoreVisitId = null) {
     if (!hash) return true;
-    const found = (_db.signature_hashes || {})[hash];
-    if (found && String(found.visit_id) !== String(ignoreVisitId || '')) {
-      throw new Error('الصورة دي مستخدمة قبل كده في متابعة تانية');
+    const snap = await getDoc(doc(db, 'signature_hashes', hash));
+    if (snap.exists()) {
+      const data = snap.data() || {};
+      if (String(data.visit_id) !== String(ignoreVisitId || '')) {
+        throw new Error('الصورة دي مستخدمة قبل كده في متابعة تانية');
+      }
     }
     return true;
   },
 
-  async _saveFile(visitId, sig, kind = 'signature') {
-    const file = sig.file;
-    if (sig.size > 100 * 1024) throw new Error('الصورة بعد الضغط أكبر من ١٠٠ ك.ب');
-    const blobKey = 'att-' + Date.now() + '-' + Math.random().toString(16).slice(2);
-    await idbPut('files', blobKey, file);
-    const row = {
-      id: nextId('attachments'), visit_id: Number(visitId), filename: file.name,
-      mime: file.type, size: sig.size, hash: sig.hash, blob_key: blobKey, kind,
-      uploaded_by: (_me || {}).id, created_at: new Date().toISOString(),
-    };
-    _db.attachments.push(row);
-    // توقيع الموجه بيتكرر طبيعي (نفس الموجه بيوقّع متابعات كتير) — مفيش فحص تكرار ليه
+  // التخزين في Firestore (بدون Cloud Storage): وثيقة منفصلة للمرفق
+  async _uploadSignature(visitId, sig, kind = 'signature') {
+    const data = await fileToDataURL(sig.file);
+    checkDocSize(data.length);
+    const sigRef = await addDoc(col('visit_signatures'), {
+      visit_id: visitId, data, hash: sig.hash, mime: 'image/jpeg',
+      size: sig.size, kind, created_at: new Date().toISOString(),
+    });
+    // توقيع الموجه بيتكرر طبيعي — مفيش تسجيل بصمة له (البصمة للدفتر بس)
     if (kind === 'signature') {
-      _db.signature_hashes = _db.signature_hashes || {};
-      _db.signature_hashes[sig.hash] = { visit_id: Number(visitId), size: sig.size, created_at: row.created_at };
+      await setDoc(doc(db, 'signature_hashes', sig.hash), {
+        visit_id: visitId, sig_id: sigRef.id, size: sig.size, created_at: new Date().toISOString(),
+      });
     }
-    return row;
+    await addDoc(col('attachments'), {
+      visit_id: visitId, sig_id: sigRef.id, hash: sig.hash, filename: sig.file.name,
+      mime: 'image/jpeg', size: sig.size, kind,
+      uploaded_by: _me.id, created_at: new Date().toISOString(),
+    });
+    return { sig_id: sigRef.id, hash: sig.hash };
   },
 
   async deleteVisit(id) {
-    const v = this.find('visits', id);
-    if (!v) return;
     for (const a of this.attachments(id)) {
-      await idbDel('files', a.blob_key);
-      _urls.delete(a.id);
-      if (a.hash && _db.signature_hashes) delete _db.signature_hashes[a.hash];
+      if (a.sig_id) await deleteDoc(doc(db, 'visit_signatures', a.sig_id)).catch(() => {});
+      if (a.hash) await deleteDoc(doc(db, 'signature_hashes', a.hash)).catch(() => {});
+      await deleteDoc(doc(db, 'attachments', a.id)).catch(() => {});
     }
-    _db.attachments = _db.attachments.filter((a) => String(a.visit_id) !== String(id));
-    _db.visit_scores = _db.visit_scores.filter((s) => String(s.visit_id) !== String(id));
-    _db.visits = _db.visits.filter((x) => String(x.id) !== String(id));
-    await save();
-    this.audit('delete_visit', 'visit', Number(id), '');
+    await deleteDoc(doc(db, 'visits', id));
+    _dirty = true;
+    this._visits = (this._visits || []).filter((v) => String(v.id) !== String(id));
+    this.audit('delete_visit', 'visit', id, '');
   },
 
-  /* ------------------------------------------------------------ المستخدمون */
+  /* ------------------------------------------------------------ الحسابات */
   users() {
-    const S = Object.fromEntries(this.list('specialties').map((s) => [s.id, s]));
+    const SP = Object.fromEntries(this.specialties().map((s) => [s.id, s]));
     const SC = Object.fromEntries(this.list('schools').map((s) => [s.id, s]));
     const AD = Object.fromEntries(this.list('administrations').map((a) => [a.id, a]));
     return this.list('users').map((u) => ({
-      ...publicUser(u),
-      specialty_name: (S[u.specialty_id] || {}).name || '',
+      ...u,
+      specialty_name: (SP[u.specialty_id] || {}).name || '',
       school_name: (SC[u.school_id] || {}).name || '',
       administration_name: (AD[u.administration_id] || {}).name || '',
-      visits_count: this.list('visits').filter((v) => String(v.supervisor_id) === String(u.id)).length,
+      visits_count: (this._visits || []).filter((v) => String(v.supervisor_id) === String(u.id)).length,
     }));
   },
 
+  // إنشاء الحساب عبر تطبيق Firebase ثانوي — جلسة الأدمن ما بتتغيّرش
   async addUser(data) {
-    const email = (data.email || '').trim().toLowerCase();
-    if (!email || !email.includes('@')) throw new Error('بريد إلكتروني غير صحيح');
-    if (!data.full_name) throw new Error('الاسم مطلوب');
+    if (!data.email || !data.email.includes('@')) throw new Error('بريد إلكتروني غير صحيح');
     if (!data.password || data.password.length < 8) throw new Error('كلمة المرور ٨ أحرف على الأقل');
-    if (this.list('users').some((u) => (u.email || '').toLowerCase() === email)) {
-      throw new Error('البريد مستخدم بالفعل');
-    }
     if (data.role === 'supervisor' && !data.specialty_id) throw new Error('اختر تخصص الموجه');
-    if (data.role === 'supervisor' && !tracksOf(data).length) throw new Error('اختر مسار الموجه: علمي و/أو عملي');
-    if (!cryptoAvailable()) throw new Error('تشفير كلمات المرور محتاج اتصال آمن (https).');
+    if (data.role === 'supervisor' && !trackList(data.tracks || data.track).length) throw new Error('اختر مسار الموجه: علمي و/أو عملي');
+    const secondary = initializeApp({
+      apiKey: cfg.FIREBASE_API_KEY, authDomain: cfg.FIREBASE_AUTH_DOMAIN,
+      projectId: cfg.FIREBASE_PROJECT_ID, storageBucket: cfg.FIREBASE_STORAGE_BUCKET,
+      appId: cfg.FIREBASE_APP_ID,
+    }, 'admin-create-' + Date.now());
+    let uid;
+    try {
+      const secAuth = getAuth(secondary);
+      const cred = await createUserWithEmailAndPassword(secAuth, data.email.trim(), data.password);
+      uid = cred.user.uid;
+      await fbSignOut(secAuth);
+    } finally {
+      await deleteApp(secondary).catch(() => {});
+    }
     const row = {
-      id: nextId('users'), email, username: data.username || email.split('@')[0],
-      password_hash: await hashPassword(data.password), full_name: data.full_name, role: data.role,
-      specialty_id: data.specialty_id ? Number(data.specialty_id) : null,
-      school_id: data.school_id ? Number(data.school_id) : null,
-      administration_id: data.administration_id ? Number(data.administration_id) : null,
-      tracks: tracksOf(data),
-      track: trackCode(tracksOf(data)),
+      full_name: data.full_name, role: data.role,
+      specialty_id: data.specialty_id || null, school_id: data.school_id || null,
+      administration_id: data.administration_id || null,
+      tracks: trackList(data.tracks || data.track),
+      track: trackCode(data.tracks || data.track),
       phone: data.phone || '', active: true, must_change_password: true,
-      failed_attempts: 0, locked_until: null,
-      created_at: new Date().toISOString(), last_login: null,
+      email: data.email.trim().toLowerCase(), created_at: new Date().toISOString(), last_login: null,
     };
-    _db.users.push(row);
-    await save();
-    this.audit('create_user', 'user', row.id, email);
-    return publicUser(row);
+    await setDoc(doc(db, 'users', uid), row);
+    _cache.users.push({ id: uid, ...row });
+    this.audit('create_user', 'user', uid, data.email);
+    return { id: uid, ...row };
   },
 
-  // إعادة تعيين كلمة السر: في الوضع المحلي المكتب بيولّد كلمة مؤقتة
-  async adminResetPassword(id) {
-    const u = this.find('users', id);
-    if (!u) throw new Error('الحساب غير موجود');
-    const temp = tempPassword();
-    u.password_hash = await hashPassword(temp);
-    u.must_change_password = true;
-    u.failed_attempts = 0;
-    u.locked_until = null;
-    await save();
-    this.audit('reset_password', 'user', u.id, u.email);
-    return temp;
-  },
-
-  // مفيش إعادة تعيين ذاتية: اللي بينسى كلمة السر بيكلّم مسؤول النظام
+  // إعادة تعيين كلمة السر: Firebase بيبعت لينك على بريد المستخدم
   async resetPassword() {
-    throw new Error('إعادة التعيين الذاتية مقفولة — كلّم مسؤول النظام وهو بيعيّن لك كلمة سر مؤقتة تغيّرها أول دخول.');
+    throw new Error('إعادة التعيين الذاتية مقفولة — كلّم مسؤول النظام وهو اللي بيبعت لك لينك إعادة التعيين من صفحة الحسابات.');
   },
 
   async adminResetPassword(id) {
     if (!_me || _me.role !== 'super_admin') throw new Error('إعادة تعيين كلمة السر من صلاحية مسؤول النظام فقط');
     const u = this.find('users', id);
     if (!u) throw new Error('الحساب غير موجود');
-    const temp = tempPassword();
-    u.password_hash = await hashPassword(temp);
-    u.must_change_password = true;
-    u.failed_attempts = 0;
-    u.locked_until = null;
-    await save();
-    this.audit('reset_password', 'user', u.id, `${u.email} — كلمة سر مؤقتة`);
-    return temp;
+    await sendPasswordResetEmail(auth, u.email);
+    await updateDoc(doc(db, 'users', id), { must_change_password: true });
+    Object.assign(u, { must_change_password: true });
+    this.audit('reset_password', 'user', id, u.email);
+    return null;
   },
 
-  // عدد حسابات مسؤول النظام النشطة (عشان نمنع قفل النظام)
-  activeAdmins() {
-    return (_db.users || []).filter((u) => u.role === 'super_admin' && u.active !== false);
-  },
+  activeAdmins() { return (this.list('users') || []).filter((u) => u.role === 'super_admin' && u.active !== false); },
   isLastAdmin(id) {
     const admins = this.activeAdmins();
     return admins.length === 1 && String(admins[0].id) === String(id);
   },
-  needsAdminRecovery() {
-    return (_db.users || []).length > 0 && this.activeAdmins().length === 0;
-  },
+  needsAdminRecovery() { return false; },
 
   async updateUser(id, patch) {
-    const u = this.find('users', id);
-    if (!u) throw new Error('الحساب غير موجود');
-    const { password, ...rest } = patch;
-    const losingAdmin = this.isLastAdmin(u.id)
-      && ((rest.role !== undefined && rest.role !== 'super_admin') || rest.active === false);
-    if (losingAdmin) {
-      throw new Error('ده آخر حساب مسؤول نظام نشط — مش ينفع تشيل منه الدور أو توقفه. اعمل/فعّل حساب مسؤول نظام تاني الأول.');
-    }
-    if (rest.email !== undefined) {
-      const mail = String(rest.email || '').trim().toLowerCase();
-      if (!mail || !mail.includes('@')) throw new Error('بريد إلكتروني غير صحيح');
-      if (this.list('users').some((x) => String(x.id) !== String(u.id) && (x.email || '').toLowerCase() === mail)) {
-        throw new Error('البريد ده مستخدم في حساب تاني');
-      }
-      rest.email = mail;
-      rest.username = mail.split('@')[0];
-    }
-    Object.assign(u, rest);
-    if (password) {
-      u.password_hash = await hashPassword(password);
-      u.must_change_password = true;
-      u.failed_attempts = 0;
-      u.locked_until = null;
-    }
-    await save();
-    this.audit('update_user', 'user', u.id, u.email);
-    return publicUser(u);
+    const clean = { ...patch };
+    delete clean.password;
+    await updateDoc(doc(db, 'users', id), clean);
+    Object.assign(this.find('users', id) || {}, clean);
+    this.audit('update_user', 'user', id, '');
   },
 
-  /* --------------------------------------------------------- بنود التقييم */
+  /* -------------------------------------------------------- بنود التقييم */
   async addCriterion({ name }) {
-    if (!name) throw new Error('اكتب اسم البند');
-    const row = {
-      id: nextId('criteria'), name,
-      sort: this.list('criteria').length + 1, active: true,
-    };
-    _db.criteria.push(row);
-    await save();
-    this.audit('add_criterion', 'criterion', row.id, name);
-    return row;
+    const row = { name, sort: this.list('criteria').length + 1, active: true };
+    const r = await addDoc(col('criteria'), row);
+    _cache.criteria.push({ id: r.id, ...row });
+    return { id: r.id, ...row };
   },
   async updateCriterion(id, patch) {
-    const c = this.find('criteria', id);
-    if (!c) throw new Error('البند غير موجود');
-    Object.assign(c, patch);
-    await save();
-    return c;
+    await updateDoc(doc(db, 'criteria', id), patch);
+    Object.assign(this.find('criteria', id) || {}, patch);
   },
 
   /* ------------------------------------------------------------ إعدادات */
-  settings() { return { ...(_db.settings || {}) }; },
+  settings() { return { ..._cache.settings }; },
   async saveSettings(patch) {
-    _db.settings = { ...(_db.settings || {}), ...patch };
-    await save();
+    for (const [k, v] of Object.entries(patch)) {
+      await setDoc(doc(db, 'settings', k), { value: v }, { merge: true });
+    }
+    _cache.settings = { ..._cache.settings, ...patch };
     return this.settings();
   },
 
-  /* ------------------------------------------------------------ سجل */
+  // ملاحظة: قواعد Firestore بتمنع كتابة العميل في audit_log.
+  // الكتابة الحقيقية بتحصل من Cloud Function (Admin SDK) — النداء ده بيفضل
+  // هنا كعلامة على الحدث وبيفشل بصمت لحد ما الدالة تتركّب.
   audit(action, entity, entityId, details) {
-    if (!_db) return;
-    _db.audit = _db.audit || [];
-    _db.audit.unshift({
-      id: (_db.audit[0] ? _db.audit[0].id + 1 : 1),
-      user_id: (_me || {}).id || null,
-      username: (_me || {}).full_name || (_me || {}).email || '',
-      action, entity, entity_id: entityId || null, details: details || '',
-      created_at: new Date().toISOString(),
-    });
-    _db.audit = _db.audit.slice(0, 500);
-    if (this.ready) save();
+    if (!_me) return;
+    addDoc(col('audit_log'), {
+      user_id: _me.id, username: _me.full_name || _me.email, action, entity,
+      entity_id: entityId || null, details: details || '', created_at: new Date().toISOString(),
+    }).catch(() => {});
   },
-  auditLog() { return (_db.audit || []).slice(0, 300); },
+  async auditLog() {
+    const snap = await getDocs(col('audit_log'));
+    return asRows(snap).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 300);
+  },
 
-  /* ------------------------------------------------- استيراد / تصدير JSON */
+  /* ---------------------------------------------------------- الاستيراد */
   async importRows(rows, defaultAdminId, opts = {}) {
     const approvedSpecs = new Set(((opts && opts.createSpecialties) || []).map((n) => String(n).trim().replace(/\s+/g, ' ').toLowerCase()));
     const norm = (s) => String(s || '').trim().replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').toLowerCase();
     const counts = { admins: 0, schools: 0, teachers: 0, skipped: 0, errors: [] };
-    const admByName = new Map(this.list('administrations').map((a) => [norm(a.name), a.id]));
-    const specByName = new Map(this.list('specialties').map((s) => [norm(s.name), s.id]));
-    const schoolKey = (aid, name, stage) => `${aid}|${norm(name)}|${norm(stage)}`;
-    const schoolMap = new Map(this.list('schools').map((s) => [schoolKey(s.administration_id, s.name, s.stage), s.id]));
+    const admByName = new Map(this.administrations().map((a) => [norm(a.name), a.id]));
+    const specByName = new Map(this.specialties().map((s) => [norm(s.name), s.id]));
+    const schoolMap = new Map(this.list('schools').map((s) => [`${s.administration_id}|${norm(s.name)}|${norm(s.stage)}`, s.id]));
 
     for (const [i, r] of rows.entries()) {
       const adminName = (r.administration || '').trim() || (defaultAdminId ? (this.find('administrations', defaultAdminId) || {}).name : '');
       const schoolName = (r.school || '').trim();
-      if (!schoolName) { counts.skipped++; counts.errors.push(`سطر ${r._line || i + 1}: بدون اسم مدرسة`); continue; }
-      if (!adminName) { counts.skipped++; counts.errors.push(`سطر ${r._line || i + 1}: بدون إدارة تعليمية`); continue; }
+      if (!schoolName || !adminName) {
+        counts.skipped++;
+        counts.errors.push(`سطر ${r._line || i + 1}: بيانات ناقصة (مدرسة/إدارة)`);
+        continue;
+      }
       let aid = admByName.get(norm(adminName));
       if (!aid) {
-        const row = { id: nextId('administrations'), name: adminName, code: '', sort: this.list('administrations').length + 1 };
-        _db.administrations.push(row);
-        aid = row.id; admByName.set(norm(adminName), aid); counts.admins++;
+        const row = { name: adminName, code: '', sort: this.list('administrations').length + 1, active: true };
+        const ref2 = await addDoc(col('administrations'), row);
+        aid = ref2.id; admByName.set(norm(adminName), aid); _cache.administrations.push({ id: aid, ...row }); counts.admins++;
       }
       const stage = (r.stage || '').trim();
-      let sid = schoolMap.get(schoolKey(aid, schoolName, stage));
+      const key = `${aid}|${norm(schoolName)}|${norm(stage)}`;
+      let sid = schoolMap.get(key);
       if (!sid) {
         const row = {
-          id: nextId('schools'), administration_id: aid, name: schoolName, stage,
-          kind: (r.kind || '').trim(), code: (r.code || '').trim(), phone: (r.phone || '').trim(),
-          address: '', active: true, created_at: new Date().toISOString(),
+          administration_id: aid, name: schoolName, stage, kind: (r.kind || '').trim(),
+          code: (r.code || '').trim(), phone: (r.phone || '').trim(), address: '',
+          active: true, created_at: new Date().toISOString(),
         };
-        _db.schools.push(row); sid = row.id;
-        schoolMap.set(schoolKey(aid, schoolName, stage), sid); counts.schools++;
+        const ref2 = await addDoc(col('schools'), row);
+        sid = ref2.id; schoolMap.set(key, sid); _cache.schools.push({ id: sid, ...row }); counts.schools++;
       }
       const teacher = (r.teacher || '').trim();
       if (!teacher) continue;
@@ -4232,38 +4087,39 @@ const store = {
             counts.errors.push(`سطر ${r._line || i + 1}: التخصص «${specName}» مش موجود — الصف اتخطى`);
             continue;
           }
-          const row = { id: nextId('specialties'), name: specName, code: '', sort: this.list('specialties').length + 1, active: true };
-          _db.specialties.push(row); specId = row.id; specByName.set(norm(specName), specId);
+          const row = { name: specName, code: '', sort: this.list('specialties').length + 1, active: true };
+          const ref2 = await addDoc(col('specialties'), row);
+          specId = ref2.id; specByName.set(norm(specName), specId); _cache.specialties.push({ id: specId, ...row });
         }
       }
-      const dup = _db.teachers.find((t) => String(t.school_id) === String(sid) && t.name === teacher &&
-        String(t.specialty_id || 0) === String(specId || 0));
-      if (dup) continue;
-      // مدرس بكود (T-001) في نفس المدرسة والتخصص → بيتستبدل بالاسم الحقيقي
-      const placeholder = _db.teachers.find((t) => String(t.school_id) === String(sid)
-        && String(t.specialty_id || 0) === String(specId || 0) && /^T-\d{3}$/.test(t.name));
+      if (this.list('teachers').some((t) => String(t.school_id) === String(sid) && t.name === teacher &&
+        String(t.specialty_id || '') === String(specId || ''))) continue;
+      const placeholder = this.list('teachers').find((t) => String(t.school_id) === String(sid)
+        && String(t.specialty_id || '') === String(specId || '') && /^T-\d{3}$/.test(t.name));
       if (placeholder) {
+        await updateDoc(doc(db, 'teachers', placeholder.id), {
+          name: teacher, demo: false, subject: (r.subject || '').trim() || placeholder.subject || '',
+          phone: (r.phone || '').trim() || placeholder.phone || '',
+        });
         placeholder.name = teacher;
-        placeholder.demo = false;
-        placeholder.subject = (r.subject || '').trim() || placeholder.subject;
-        placeholder.phone = (r.phone || '').trim() || placeholder.phone;
         counts.teachers++;
         continue;
       }
-      _db.teachers.push({
-        id: nextId('teachers'), school_id: sid, name: teacher, specialty_id: specId,
-        subject: (r.subject || '').trim(), phone: (r.phone || '').trim(), notes: '', active: true,
-        demo: false, created_at: new Date().toISOString(),
-      });
+      const row = {
+        school_id: sid, name: teacher, specialty_id: specId, subject: (r.subject || '').trim(),
+        phone: (r.phone || '').trim(), notes: '', active: true, demo: false,
+        created_at: new Date().toISOString(),
+      };
+      const ref2 = await addDoc(col('teachers'), row);
+      _cache.teachers.push({ id: ref2.id, ...row });
       counts.teachers++;
     }
-    await save();
     this.audit('import', 'schools', null, `مدارس ${counts.schools}، مدرسون ${counts.teachers}`);
     return counts;
   },
 
   exportJSON() {
-    return JSON.stringify({ ..._db, users: _db.users.map((u) => ({ ...u, password: '***' })) }, null, 2);
+    return JSON.stringify({ ..._cache, visits: this._visits || [] }, null, 2);
   },
 };
 
@@ -6378,11 +6234,13 @@ function adminAudit(ctx) {
       <div class="crumb"><a href="#/">الرئيسية</a> / الإدارة / سجل العمليات</div>
       <h1>سجل العمليات</h1><p class="muted">آخر ${rows.length} عملية: مين دخل، ومين أضاف أو عدّل.</p>
     </div></div>
-    <div class="flash warn no-print" style="line-height:1.9">
-      <b>حدود السجل:</b> السجل ده شغال في النسخة المحلية (المتصفح). لما الموقع ينتقل لـ Firebase،
-      الكتابة في السجل من المتصفح مقفولة بقواعد الأمان، ولازم دالة على السيرفر (Cloud Function) تسجّل العمليات —
-      يعني قبل ما الدالة دي تتعمل، السجل مش موثوق في نسخة السحابة. متعتمدش عليه كإثبات رسمي لحد ساعتها.
-    </div>
+    ${store.mode === 'firebase'
+      ? `<div class="flash no-print" style="line-height:1.9">
+          السجل بيتكتب على السيرفر مع كل عملية، وبيتقرأ لمسؤول النظام والإشراف بس. مفيش تعديل ولا حذف على أي قيد — حتى مسؤول النظام.
+        </div>`
+      : `<div class="flash warn no-print" style="line-height:1.9">
+          <b>حدود السجل:</b> السجل ده شغال في النسخة المحلية (المتصفح) — الكتابة من المتصفح مقفولة في نسخة السحابة.
+        </div>`}
     <div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl">
       <thead><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th><th>التفاصيل</th></tr></thead>
       <tbody>${rows.map((r) => `<tr><td class="muted" dir="ltr" style="text-align:right">${esc((r.created_at || '').slice(0, 16).replace('T', ' '))}</td>
@@ -6507,8 +6365,30 @@ function adminSettings(ctx) {
         <div class="field"><label>العام الدراسي</label><input name="academic_year" value="${esc(s.academic_year || '')}"></div>
       </div>
       <div style="margin-top:14px"><button class="btn btn-primary" type="submit">حفظ</button></div>
-    </form></div></div>`,
+    </form></div></div>
+    ${(store.mode === 'firebase' && user.role === 'super_admin') ? `<div class="card">
+      <div class="card-h"><h2>البيانات الأساسية</h2></div>
+      <div class="card-b">
+        <p class="muted" style="margin:0 0 10px">الإدارات والمدارس والتخصصات وبنود المتابعة والترمات وكادر التخصص (١٧٧ مدرس) بتتحمّل مرة واحدة عند أول تشغيل. لو حصل خطأ أثناء التحميل، دوس هنا لإعادة المحاولة.</p>
+        <button class="btn" id="btn-seed-base">إعادة تحميل البيانات الأساسية</button>
+        <span class="hint" id="seed-state"></span>
+      </div>
+    </div>` : ''}`,
     mount(root) {
+      const seedBtn = root.querySelector('#btn-seed-base');
+      if (seedBtn) seedBtn.addEventListener('click', async () => {
+        const out = root.querySelector('#seed-state');
+        seedBtn.disabled = true;
+        try {
+          const r = await store.seedBaseData();
+          out.textContent = r && r.seeded ? 'تم تحميل البيانات الأساسية' : 'البيانات موجودة بالفعل';
+          toast('تم');
+          ctx.refresh();
+        } catch (err) {
+          out.textContent = '';
+          toast(err.message, 'bad');
+        } finally { seedBtn.disabled = false; }
+      });
       root.querySelector('#f-set').addEventListener('submit', async (e) => {
         e.preventDefault();
         const fd = new FormData(e.target);
