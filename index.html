@@ -4743,7 +4743,8 @@ function school(ctx) {
   const termStats = teachers.map((t) => ({ id: t.id, ...statusOf(visitsInTerm(schoolVisits, t.id, term), required) }));
   const statOf = (tid) => termStats.find((x) => String(x.id) === String(tid)) || { count: 0, remaining: required, status: 'لم يزر', cls: 'g-w' };
   const doneCount = termStats.filter((x) => x.remaining === 0).length;
-  const canAdd = canManageData(user) || user.role === 'supervisor';
+  // إضافة المدرسين للإشراف بس (قرار المستخدم ٢٣/١٢) — الموجّه بيشوف مدرسينه ومش بيضيف
+  const canAdd = canManageData(user);
   // مدرسون موقوفون في المدرسة دي — بيظهروا للإشراف بس عشان يقدروا يرجّعوهم
   const archived = canManageData(user)
     ? store.list('teachers').filter((x) => x.active === false && String(x.school_id) === String(id))
@@ -4787,7 +4788,7 @@ function school(ctx) {
               : '<span class="muted" style="font-size:12.5px">عرض فقط</span>'}${canManageData(user) ? teacherMenuBtn(t.id) : ''}</div></td>
           </tr>`;
         }).join('')}</tbody></table></div>`
-        : `<div class="empty"><b>مفيش مدرسين مسجلين${user.role === 'supervisor' && !showAll ? ' في تخصصك' : ''}</b>أضف مدرس، أو استوردهم من Excel.</div>`}
+        : `<div class="empty"><b>مفيش مدرسين مسجلين${user.role === 'supervisor' && !showAll ? ' في تخصصك' : ''}</b>${canAdd ? 'أضف مدرس، أو استوردهم من Excel.' : 'إضافة المدرسين من صلاحية مكتب التوجيه — كلّمهم يضيفوهم.'}</div>`}
     </div>
   </div>
 
@@ -4833,8 +4834,8 @@ function school(ctx) {
             <div class="field" style="margin-bottom:12px"><label>اسم المدرس <span class="req">*</span></label>
               <input name="name" required placeholder="الاسم الرباعي"></div>
             <div class="field" style="margin-bottom:12px"><label>التخصص</label>
-              <select name="specialty_id" ${user.role === 'supervisor' ? 'disabled' : ''}>
-                ${specs.map((sp) => `<option value="${sp.id}" ${user.role === 'supervisor' && sp.id === user.specialty_id ? 'selected' : ''}>${esc(sp.name)}</option>`).join('')}
+              <select name="specialty_id">
+                ${specs.map((sp) => `<option value="${sp.id}">${esc(sp.name)}</option>`).join('')}
               </select></div>
             <div class="field" style="margin-bottom:12px"><label>المادة</label><input name="subject"></div>
             <div class="field" style="margin-bottom:14px"><label>الهاتف</label><input name="phone" dir="ltr"></div>
@@ -4847,7 +4848,7 @@ function school(ctx) {
               await store.addTeacher({
                 school_id: id,
                 name: fd.get('name'),
-                specialty_id: user.role === 'supervisor' ? user.specialty_id : fd.get('specialty_id'),
+                specialty_id: fd.get('specialty_id'),
                 subject: fd.get('subject'), phone: fd.get('phone'),
               });
               close();
