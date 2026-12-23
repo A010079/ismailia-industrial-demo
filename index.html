@@ -3480,6 +3480,12 @@ async function loadAll() {
   return _cache;
 }
 
+// توكن المستخدم الجديد بيتأخر شوية قبل ما يتربط بـ Firestore — من غيره الكتابة بتترفض
+async function primeToken(user) {
+  try { await user.getIdToken(true); } catch (e) { /* ignore */ }
+  await new Promise((r) => setTimeout(r, 400));
+}
+
 function profileOf(uid) {
   return _cache.users.find((u) => u.id === uid) || null;
 }
@@ -3510,7 +3516,16 @@ const store = {
     if (!full_name || !full_name.trim()) throw new Error('اكتب الاسم بالكامل');
     if (!mail || !mail.includes('@')) throw new Error('بريد إلكتروني غير صحيح');
     if (!password || password.length < 8) throw new Error('كلمة المرور ٨ أحرف على الأقل');
-    const cred = await createUserWithEmailAndPassword(auth, mail, password);
+    let cred;
+    try {
+      cred = await createUserWithEmailAndPassword(auth, mail, password);
+    } catch (e) {
+      // الحساب موجود في Auth من محاولة سابقة — نكمل التهيئة بدل ما نقفل عليه
+      if (e && (e.code === 'auth/email-already-in-use' || e.code === 'auth/credential-already-in-use')) {
+        cred = await signInWithEmailAndPassword(auth, mail, password);
+      } else { throw e; }
+    }
+    await primeToken(cred.user);
     const row = {
       email: mail, full_name: full_name.trim(), role: 'super_admin',
       specialty_id: null, school_id: null, administration_id: null, tracks: [], track: null,
@@ -3552,9 +3567,29 @@ const store = {
 
   async signIn(email, password) {
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-    await loadAll();
-    const p = profileOf(cred.user.uid);
-    if (!p) throw new Error('الحساب مش مسجّل في قائمة المستخدمين — كلّم مكتب التوجيه');
+    await primeToken(cred.user);
+    await loadAll().catch(() => {});
+    let p = profileOf(cred.user.uid);
+    if (!p) {
+      // حساب موجود في Auth من غير وثيقة مستخدم، والموقع لسه ما اتهيأش → نكمّل التهيئة
+      const bs = await getDoc(doc(db, 'settings', 'bootstrap')).catch(() => null);
+      if (bs && bs.exists()) throw new Error('الحساب مش مسجّل في قائمة المستخدمين — كلّم مسؤول النظام');
+      const row = {
+        email: String(email || '').trim().toLowerCase(), full_name: String(email || '').split('@')[0],
+        role: 'super_admin', specialty_id: null, school_id: null, administration_id: null,
+        tracks: [], track: null, phone: '', active: true, must_change_password: false,
+        created_at: new Date().toISOString(), last_login: new Date().toISOString(),
+      };
+      await setDoc(doc(db, 'users', cred.user.uid), row);
+      await setDoc(doc(db, 'settings', 'bootstrap'), { value: { done: true, at: new Date().toISOString() } });
+      p = { id: cred.user.uid, ...row };
+      _cache.users = [p];
+      _me = p;
+      this.audit('create_user', 'user', cred.user.uid, row.email);
+      await this.seedBaseData().catch((e) => console.error('seed', e));
+      await loadAll().catch(() => {});
+      return _me;
+    }
     if (!p.active) { await fbSignOut(auth); throw new Error('الحساب موقوف — كلّم مكتب التوجيه'); }
     _me = { ...p, email: cred.user.email };
     await updateDoc(doc(db, 'users', cred.user.uid), { last_login: new Date().toISOString() }).catch(() => {});
