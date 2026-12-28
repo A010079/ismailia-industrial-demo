@@ -439,6 +439,30 @@ table.tbl.as-cards { display: none; }
 .confirm-line{display:flex;gap:9px;align-items:flex-start;font-size:13.5px;color:#7a2a2a;background:#fdf2f2;border:1px solid #e3bcbc;border-radius:10px;padding:10px 12px;margin-bottom:12px}
 .confirm-line input{width:18px;height:18px;flex:0 0 auto;margin-top:3px;accent-color:#a83232}
 
+
+/* ---------- تقرير الطباعة ---------- */
+.print-doc{background:#fff;color:#000;padding:10mm;border-radius:10px;box-shadow:var(--shadow);font-size:12px}
+.print-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8mm;border-bottom:2px solid #000;padding-bottom:3mm;margin-bottom:4mm}
+.print-head .ph-mid{text-align:center;font-size:13px;line-height:1.7}
+.print-head .ph-side{font-size:11px;line-height:1.7}
+.print-head .ph-left{text-align:left}
+.print-sum{display:flex;flex-wrap:wrap;gap:6mm;font-size:12px;margin-bottom:4mm}
+.print-tbl{width:100%;border-collapse:collapse;font-size:12px}
+.print-tbl th,.print-tbl td{border:1px solid #000;padding:2mm 2.5mm}
+.print-tbl th{background:#eee;font-weight:700}
+.print-tbl td.c{text-align:center}
+.print-sign{display:flex;gap:8mm;margin-top:10mm}
+.print-sign .sig-box{flex:1 1 0;font-size:12px;text-align:center}
+.print-sign .sig-line{border-bottom:1.4px solid #000;height:16mm;margin-top:2mm}
+.print-foot{margin-top:6mm;border-top:1px solid #000;padding-top:2mm;font-size:10.5px;text-align:center}
+@media print{
+  .no-print,.topbar,.nav,.demo-banner{display:none !important}
+  body{background:#fff}
+  .wrap{max-width:none;padding:0;margin:0}
+  .print-doc{box-shadow:none;border-radius:0;padding:0;font-size:12px}
+  .print-tbl th{background:#eee !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  @page{size:A4;margin:12mm 10mm}
+}
 </style>
 </head>
 <body>
@@ -1676,6 +1700,9 @@ const store = {
       visit_type: payload.visit_type || '',
       class_name: payload.class_name || '', lesson_topic: payload.lesson_topic || '',
       students_count: payload.students_count ? Number(payload.students_count) : null,
+      students_total: (payload.students_total === null || payload.students_total === undefined || payload.students_total === '') ? null : Number(payload.students_total),
+      students_present: (payload.students_present === null || payload.students_present === undefined || payload.students_present === '') ? null : Number(payload.students_present),
+      students_absent: (payload.students_absent === null || payload.students_absent === undefined || payload.students_absent === '') ? null : Number(payload.students_absent),
       strengths: payload.strengths || '', weaknesses: payload.weaknesses || '',
       recommendations: payload.recommendations || '', follow_up: payload.follow_up || '',
       signature_note: payload.signature_note || '', extra_reason: payload.extra_reason || '',
@@ -1709,6 +1736,9 @@ const store = {
       visit_type: payload.visit_type || '',
       class_name: payload.class_name || '', lesson_topic: payload.lesson_topic || '',
       students_count: payload.students_count ? Number(payload.students_count) : null,
+      students_total: (payload.students_total === null || payload.students_total === undefined || payload.students_total === '') ? null : Number(payload.students_total),
+      students_present: (payload.students_present === null || payload.students_present === undefined || payload.students_present === '') ? null : Number(payload.students_present),
+      students_absent: (payload.students_absent === null || payload.students_absent === undefined || payload.students_absent === '') ? null : Number(payload.students_absent),
       strengths: payload.strengths || '', weaknesses: payload.weaknesses || '',
       recommendations: payload.recommendations || '', follow_up: payload.follow_up || '',
       signature_note: payload.signature_note || '', extra_reason: payload.extra_reason || '',
@@ -2635,6 +2665,7 @@ function visits(ctx) {
       <h1>المتابعات الفنية</h1>
       <p class="muted">${rows.length} متابعة معروضة${user.role === 'supervisor' ? ` — في مسار ${esc(trackLabel(user))} فقط` : ''}.</p>
     </div>
+    <div class="btn-row no-print"><button class="btn" id="btn-export-xlsx">تصدير Excel</button></div>
   </div>
   <div class="card">
     <form class="filters" id="f-visits">
@@ -2760,8 +2791,13 @@ async function visitForm(ctx) {
           <input name="class_name" value="${esc(visit ? visit.class_name : '')}" placeholder="مثال: الصف الثاني — أ"></div>
         <div class="field"><label>موضوع الحصة / الدفتر</label>
           <input name="lesson_topic" value="${esc(visit ? visit.lesson_topic : '')}" placeholder="مثال: توصيل دوائر الإنارة"></div>
-        <div class="field"><label>عدد الطلاب</label>
-          <input type="number" min="0" max="200" name="students_count" value="${visit && visit.students_count ? visit.students_count : ''}"></div>
+        <div class="field"><label>إجمالي الطلاب</label>
+          <input type="number" min="0" max="200" name="students_total" value="${visit && (visit.students_total || visit.students_count) ? (visit.students_total || visit.students_count) : ''}"></div>
+        <div class="field"><label>الحضور</label>
+          <input type="number" min="0" max="200" name="students_present" value="${visit && visit.students_present ? visit.students_present : ''}"></div>
+        <div class="field"><label>الغياب (تلقائي)</label>
+          <input type="number" name="students_absent" readonly tabindex="-1" value="${visit && (visit.students_absent || visit.students_absent === 0) ? visit.students_absent : ''}">
+          <span class="hint">بيتحسب لوحده = الإجمالي − الحضور.</span></div>
         ${atLimit ? `<div class="field"><label>سبب الزيارة الإضافية <span class="req">*</span></label>
           <input name="extra_reason" required placeholder="مثال: شكوى من ولي أمر — زيارة طارئة"></div>` : ''}
         <div class="field"><label>حالة المتابعة</label>
@@ -2946,6 +2982,20 @@ async function visitForm(ctx) {
         }
       }
 
+      const totEl = root.querySelector('[name=students_total]');
+      const presEl = root.querySelector('[name=students_present]');
+      const absEl = root.querySelector('[name=students_absent]');
+      const recalcAbsent = () => {
+        if (!absEl) return;
+        const t = Number(totEl && totEl.value);
+        const p = Number(presEl && presEl.value);
+        if ((totEl && totEl.value === '') || (presEl && presEl.value === '')) { absEl.value = ''; return; }
+        absEl.value = String(Math.max(0, (t || 0) - (p || 0)));
+      };
+      if (totEl) totEl.addEventListener('input', recalcAbsent);
+      if (presEl) presEl.addEventListener('input', recalcAbsent);
+      recalcAbsent();
+
       root.querySelector('#f-visit').addEventListener('submit', async (e) => {
         e.preventDefault();
         const form = e.target;
@@ -2959,6 +3009,13 @@ async function visitForm(ctx) {
           return;
         }
         const errBox = root.querySelector('#form-error');
+        const _tot = fd.get('students_total') === null || fd.get('students_total') === '' ? null : Number(fd.get('students_total'));
+        const _pres = fd.get('students_present') === null || fd.get('students_present') === '' ? null : Number(fd.get('students_present'));
+        if (_tot !== null && _pres !== null && _pres > _tot) {
+          errBox.innerHTML = '<div class="flash bad">الحضور أكبر من إجمالي الطلاب — صحّح الأرقام.</div>';
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
         const payload = {
           teacher_id: t.id,
           visit_date: isoDate,
@@ -2966,7 +3023,10 @@ async function visitForm(ctx) {
           visit_type: fd.get('visit_type'),
           class_name: fd.get('class_name'),
           lesson_topic: fd.get('lesson_topic'),
-          students_count: fd.get('students_count'),
+          students_total: _tot,
+          students_present: _pres,
+          students_absent: (_tot !== null && _pres !== null) ? Math.max(0, _tot - _pres) : null,
+          students_count: _tot,
           status: fd.get('status'),
           strengths: fd.get('strengths'),
           weaknesses: fd.get('weaknesses'),
@@ -3081,7 +3141,8 @@ async function visitView(ctx) {
       <div><span>نوع المتابعة</span><b>${esc(v.visit_type || '—')}</b></div>
       <div><span>الصف / الفصل</span><b>${esc(v.class_name || '—')}</b></div>
       <div><span>الموضوع</span><b>${esc(v.lesson_topic || '—')}</b></div>
-      <div><span>عدد الطلاب</span><b>${v.students_count || '—'}</b></div>
+      <div><span>إجمالي الطلاب</span><b>${(v.students_total || v.students_count) || '—'}</b></div>
+      <div><span>الحضور / الغياب</span><b>${(v.students_present || v.students_present === 0) ? num(v.students_present) : '—'} / ${(v.students_absent || v.students_absent === 0) ? num(v.students_absent) : '—'}</b></div>
       <div><span>الموجه القائم بالمتابعة</span><b>${esc(v.supervisor_name)}</b></div>
       <div><span>اتسجلت في</span><b>${stampAr(v.created_at)}</b></div>
     </div></div>
@@ -3713,6 +3774,234 @@ function roster(ctx) {
 
 
 /* ------------------------------------------------------------ الحسابات */
+
+
+/* تصدير المتابعات المعروضة إلى Excel */
+function exportVisitsXlsx(rows, user) {
+  if (typeof XLSX === 'undefined') { toast('مكتبة Excel مش محمّلة — حدّث الصفحة', 'bad'); return; }
+  const data = rows.map((v, i) => ({
+    'م': i + 1,
+    'التاريخ': v.visit_date || '',
+    'الوقت': v.visit_time || '',
+    'المدرس': v.teacher_name || '',
+    'المدرسة': v.school_name || '',
+    'الإدارة': v.admin_name || '',
+    'التخصص': v.specialty_name || '',
+    'الموجه': (user && user.role === 'supervisor') ? '' : (v.supervisor_name || ''),
+    'النوع': v.visit_type || '',
+    'الحالة': v.status === 'completed' ? 'مكتملة' : 'مسودة',
+    'بنود نعم': Number(v.yes_count || 0),
+    'إجمالي البنود': Number(v.total_criteria || 0),
+    'ملاحظات': v.recommendations || '',
+  }));
+  const ws = XLSX.utils.json_to_sheet(data);
+  ws['!cols'] = [{ wch: 5 }, { wch: 12 }, { wch: 8 }, { wch: 28 }, { wch: 28 }, { wch: 18 }, { wch: 16 }, { wch: 24 }, { wch: 16 }, { wch: 10 }, { wch: 9 }, { wch: 12 }, { wch: 40 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'المتابعات');
+  XLSX.writeFile(wb, 'visits-' + new Date().toISOString().slice(0, 10) + '.xlsx');
+}
+
+// زر التصدير في صفحة المتابعات (تفويض حدث واحد)
+document.addEventListener('click', (e) => {
+  const btn = e.target && e.target.closest ? e.target.closest('#btn-export-xlsx') : null;
+  if (!btn) return;
+  const me = store.me();
+  if (!me) return;
+  const form = document.querySelector('#f-visits');
+  const fd = form ? new FormData(form) : null;
+  const f = {};
+  if (fd) fd.forEach((v, k) => { if (v) f[k] = v; });
+  const rows = visibleVisits(me, f).slice().sort((a, b) => String(b.visit_date).localeCompare(String(a.visit_date)));
+  exportVisitsXlsx(rows, me);
+});
+
+/* ------------------------------------------------- الملخص التنفيذي */
+function summaryView(ctx) {
+  const { user } = ctx;
+  if (!canViewAll(user)) {
+    return { html: `<div class="card"><div class="card-b"><div class="empty"><b>الصفحة دي للمديرين ومكتب التوجيه</b><a href="#/">الرجوع للرئيسية</a></div></div></div>` };
+  }
+  const schools = store.schools();
+  const teachers = store.teachers();
+  const visits = visibleVisits(user, {});
+  const users = store.users().filter((u) => u.role === 'supervisor' && u.active !== false);
+  const term = currentTerm(store);
+  const required = requiredPerTerm(store);
+  const completed = term ? visits.filter((v) => v.status === 'completed' && inTermLocal(v.visit_date, term)) : visits.filter((v) => v.status === 'completed');
+  const visitedTeachers = new Set(completed.map((v) => String(v.teacher_id)));
+  const coverage = teachers.length ? Math.round((visitedTeachers.size / teachers.length) * 100) : 0;
+  const specs = store.specialties();
+
+  const byAdmin = store.administrations().map((a) => {
+    const sc = schools.filter((s) => String(s.administration_id) === String(a.id));
+    const ids = new Set(sc.map((s) => String(s.id)));
+    const ts = teachers.filter((t) => ids.has(String(t.school_id)));
+    const vs = completed.filter((v) => ids.has(String(v.school_id)));
+    const covered = new Set(vs.map((v) => String(v.teacher_id)));
+    return { name: a.name, schools: sc.length, teachers: ts.length, visits: vs.length, covered: covered.size,
+      pct: ts.length ? Math.round((covered.size / ts.length) * 100) : 0 };
+  });
+
+  const bySpec = specs.map((sp) => {
+    const ts = teachers.filter((t) => String(t.specialty_id) === String(sp.id));
+    const vs = completed.filter((v) => String(v.specialty_id) === String(sp.id));
+    const covered = new Set(vs.map((v) => String(v.teacher_id)));
+    const sup = users.filter((u) => String(u.specialty_id) === String(sp.id));
+    return { id: sp.id, name: sp.name, teachers: ts.length, visits: vs.length, covered: covered.size,
+      supervisors: sup.length, pct: ts.length ? Math.round((covered.size / ts.length) * 100) : 0 };
+  }).filter((x) => x.teachers || x.visits || x.supervisors);
+
+  const noVisit = schools.map((sc) => {
+    const ts = teachers.filter((t) => String(t.school_id) === String(sc.id));
+    const vs = completed.filter((v) => String(v.school_id) === String(sc.id));
+    return { id: sc.id, name: sc.name, teachers: ts.length, visits: vs.length };
+  }).filter((x) => !x.visits).sort((a, b) => b.teachers - a.teachers);
+
+  const html = `
+  <div class="page-head no-print">
+    <div class="grow">
+      <div class="crumb"><a href="#/">الرئيسية</a> / الملخص التنفيذي</div>
+      <h1>الملخص التنفيذي</h1>
+      <p class="muted">${esc(term ? term.name : '')} — ${esc(ctx.settings.academic_year || '')} · ${dateAr(todayISO())}</p>
+    </div>
+    <div class="btn-row"><button class="btn btn-primary" id="btn-print-summary">طباعة / PDF</button></div>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><b>${num(schools.length)}</b><span>مدرسة</span></div>
+    <div class="stat"><b>${num(teachers.length)}</b><span>مدرس</span></div>
+    <div class="stat"><b>${num(users.length)}</b><span>موجه فني</span></div>
+    <div class="stat"><b>${num(completed.length)}</b><span>متابعة مكتملة</span></div>
+    <div class="stat"><b>${coverage}%</b><span>نسبة التغطية</span></div>
+  </div>
+
+  <div class="card">
+    <div class="card-h"><h2>حسب الإدارة التعليمية</h2></div>
+    <div class="card-b tight"><div class="tbl-wrap"><table class="tbl">
+      <thead><tr><th>الإدارة</th><th class="num">مدارس</th><th class="num">مدرسون</th><th class="num">متابعات</th><th class="num">تغطية</th><th class="num">النسبة</th></tr></thead>
+      <tbody>${byAdmin.map((r) => `<tr><td>${esc(r.name)}</td><td class="num">${r.schools}</td><td class="num">${r.teachers}</td>
+        <td class="num">${r.visits}</td><td class="num">${r.covered}</td><td class="num"><b>${r.pct}%</b></td></tr>`).join('')}</tbody>
+    </table></div></div>
+  </div>
+
+  <div class="card">
+    <div class="card-h"><h2>حسب التخصص</h2></div>
+    <div class="card-b tight"><div class="tbl-wrap"><table class="tbl">
+      <thead><tr><th>التخصص</th><th class="num">موجهون</th><th class="num">مدرسون</th><th class="num">متابعات</th><th class="num">تغطية</th><th class="num">النسبة</th><th class="no-print"></th></tr></thead>
+      <tbody>${bySpec.map((r) => `<tr><td>${esc(r.name)}</td><td class="num">${r.supervisors}</td><td class="num">${r.teachers}</td>
+        <td class="num">${r.visits}</td><td class="num">${r.covered}</td><td class="num"><b>${r.pct}%</b></td>
+        <td class="no-print"><a class="btn btn-sm" href="#/print/spec/${r.id}">تقرير PDF</a></td></tr>`).join('')}</tbody>
+    </table></div></div>
+  </div>
+
+  <div class="card">
+    <div class="card-h"><h2>مدارس بدون متابعات</h2><div class="grow"></div><span class="pill">${noVisit.length}</span></div>
+    <div class="card-b tight">${noVisit.length ? `<div class="tbl-wrap"><table class="tbl">
+      <thead><tr><th>المدرسة</th><th class="num">مدرسون</th><th class="no-print"></th></tr></thead>
+      <tbody>${noVisit.map((r) => `<tr><td>${esc(r.name)}</td><td class="num">${r.teachers}</td>
+        <td class="no-print"><a class="btn btn-sm" href="#/print/school/${r.id}">تقرير PDF</a></td></tr>`).join('')}</tbody>
+    </table></div>` : '<div class="card-b"><div class="empty"><b>كل المدارس فيها متابعات</b></div></div>'}</div>
+  </div>`;
+
+  return {
+    html,
+    mount(root) {
+      const b = root.querySelector('#btn-print-summary');
+      if (b) b.addEventListener('click', () => window.print());
+    },
+  };
+}
+
+/* --------------------------------- تقرير طباعة لمدرسة أو تخصص */
+function printReport(ctx) {
+  const { user } = ctx;
+  const kind = ctx.params[0];
+  const id = ctx.params[1];
+  if (!canViewAll(user)) return { html: '<div class="empty"><b>مش من صلاحيتك</b></div>' };
+  const term = currentTerm(store);
+  const required = requiredPerTerm(store);
+  const schools = store.schools();
+  const teachers = store.teachers();
+  const visits = visibleVisits(user, {}).filter((v) => v.status === 'completed');
+
+  let title = '';
+  let rows = [];
+  let specName = '';
+  if (kind === 'school') {
+    const sc = schools.find((x) => String(x.id) === String(id));
+    if (!sc) return { html: '<div class="empty"><b>المدرسة غير موجودة</b></div>' };
+    title = 'تقرير متابعة — ' + sc.name;
+    const adm = store.administrations().find((a) => String(a.id) === String(sc.administration_id));
+    specName = adm ? adm.name : '';
+    rows = teachers.filter((t) => String(t.school_id) === String(sc.id)).map((t) => {
+      const vs = visits.filter((v) => String(v.teacher_id) === String(t.id) && (!term || inTermLocal(v.visit_date, term)));
+      const last = vs.slice().sort((a, b) => String(b.visit_date).localeCompare(String(a.visit_date)))[0];
+      return { name: t.name, spec: t.specialty_name || '—', visits: vs.length,
+        last: last ? last.visit_date : '', status: vs.length >= required ? 'مستكمل' : (vs.length ? 'ناقص' : 'لم يُزر') };
+    }).sort((a, b) => String(a.spec).localeCompare(String(b.spec), 'ar'));
+  } else if (kind === 'spec') {
+    const sp = store.specialties().find((x) => String(x.id) === String(id));
+    if (!sp) return { html: '<div class="empty"><b>التخصص غير موجود</b></div>' };
+    title = 'تقرير متابعة — تخصص ' + sp.name;
+    specName = 'كل الإدارات';
+    rows = teachers.filter((t) => String(t.specialty_id) === String(sp.id)).map((t) => {
+      const vs = visits.filter((v) => String(v.teacher_id) === String(t.id) && (!term || inTermLocal(v.visit_date, term)));
+      const last = vs.slice().sort((a, b) => String(b.visit_date).localeCompare(String(a.visit_date)))[0];
+      return { name: t.name + ' — ' + (t.school_name || ''), spec: t.specialty_name || sp.name, visits: vs.length,
+        last: last ? last.visit_date : '', status: vs.length >= required ? 'مستكمل' : (vs.length ? 'ناقص' : 'لم يُزر') };
+    });
+  } else {
+    return { html: '<div class="empty"><b>تقرير غير معروف</b></div>' };
+  }
+
+  const done = rows.filter((r) => r.visits >= required).length;
+  const pct = rows.length ? Math.round((done / rows.length) * 100) : 0;
+  const orgLine = ctx.settings.org_line || 'إدارة التعليم الصناعي — مكتب التوجيه الفني';
+  const dirName = ctx.settings.directorate_name || 'مديرية التربية والتعليم بالإسماعيلية';
+
+  const html = `
+  <div class="print-doc">
+    <div class="print-head">
+      <div class="ph-side">${esc(dirName)}<br>${esc(orgLine)}</div>
+      <div class="ph-mid"><b>${esc(title)}</b><br><span>${esc(term ? term.name : '')} — ${esc(ctx.settings.academic_year || '')}</span></div>
+      <div class="ph-side ph-left">التاريخ: ${dateAr(todayISO())}</div>
+    </div>
+
+    <div class="print-sum">
+      <span>عدد المدرسين: <b>${rows.length}</b></span>
+      <span>المطلوب لكل مدرس: <b>${required}</b></span>
+      <span>مستكمل: <b>${done}</b></span>
+      <span>نسبة التغطية: <b>${pct}%</b></span>
+      <span>النطاق: <b>${esc(specName)}</b></span>
+    </div>
+
+    <table class="print-tbl">
+      <thead><tr><th style="width:8mm">م</th><th>المدرس</th><th style="width:32mm">التخصص</th><th style="width:18mm">زيارات</th><th style="width:24mm">آخر متابعة</th><th style="width:20mm">الحالة</th></tr></thead>
+      <tbody>${rows.map((r, i) => `<tr><td class="c">${i + 1}</td><td>${esc(r.name)}</td><td>${esc(r.spec)}</td>
+        <td class="c">${r.visits}</td><td class="c">${r.last ? esc(dateAr(r.last)) : '—'}</td><td class="c">${esc(r.status)}</td></tr>`).join('')}</tbody>
+    </table>
+
+    <div class="print-sign">
+      <div class="sig-box"><div>موجه المادة / مكتب التوجيه الفني</div><div class="sig-line"></div></div>
+      <div class="sig-box"><div>مدير المدرسة</div><div class="sig-line"></div></div>
+      <div class="sig-box"><div>مدير إدارة التعليم الصناعي</div><div class="sig-line"></div></div>
+    </div>
+    <div class="print-foot">${esc(dirName)} — ${esc(orgLine)} · تقرير آلي من نظام متابعة الموجهين الفنيين</div>
+  </div>
+  <div class="btn-row no-print" style="margin:10px 0">
+    <button class="btn btn-primary" id="btn-print-doc">طباعة / PDF</button>
+    <a class="btn" href="#/summary">رجوع</a>
+  </div>`;
+
+  return {
+    html,
+    mount(root) {
+      const b = root.querySelector('#btn-print-doc');
+      if (b) b.addEventListener('click', () => window.print());
+    },
+  };
+}
+
 /* ------------------------------------------------------- الموجهون حسب التخصص */
 function supervisorsView(ctx) {
   if (ctx.user && ctx.user.role === 'supervisor') {
@@ -4485,7 +4774,7 @@ const V = { dashboard: dashboard, schools: schools, school: school, teacher: tea
 
 
 
-const A = { supervisors: supervisorsView, adminUsers: adminUsers, adminSchools: adminSchools, adminTeachers: adminTeachers, adminCriteria: adminCriteria, adminImport: adminImport, adminAudit: adminAudit, adminTerms: adminTerms, adminSettings: adminSettings };
+const A = { supervisors: supervisorsView, summary: summaryView, printReport: printReport, adminUsers: adminUsers, adminSchools: adminSchools, adminTeachers: adminTeachers, adminCriteria: adminCriteria, adminImport: adminImport, adminAudit: adminAudit, adminTerms: adminTerms, adminSettings: adminSettings };
 
 const app = document.getElementById('app');
 
@@ -4502,6 +4791,8 @@ const ROUTES = [
   [/^\/alerts$/, alerts, 'alerts'],
   [/^\/roster$/, roster, 'roster'],
   [/^\/supervisors$/, A.supervisors, 'supervisors'],
+  [/^\/summary$/, A.summary, 'summary'],
+  [/^\/print\/(school|spec)\/([^\/]+)$/, A.printReport, 'summary'],
   [/^\/admin$/, A.adminSchools, 'admin'],
   [/^\/admin\/users$/, A.adminUsers, 'admin'],
   [/^\/admin\/schools$/, A.adminSchools, 'admin'],
@@ -4537,6 +4828,7 @@ function shell(user, settings, navKey, bodyHtml) {
     ['#/reports', 'التقارير', 'reports', true],
     ['#/roster', 'كادر التخصص', 'roster', user.role !== 'supervisor'],
     ['#/supervisors', 'الموجهون', 'supervisors', user.role !== 'supervisor'],
+    ['#/summary', 'الملخص التنفيذي', 'summary', canViewAll(user)],
     ['#/admin/import', 'استيراد Excel', 'admin', canManageData(user)],
     ['#/admin/users', 'الإدارة', 'admin', canManageUsers(user) || canManageData(user)],
   ].filter((x) => x[3]);
