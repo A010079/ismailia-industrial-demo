@@ -2011,6 +2011,12 @@ function visibleVisits(user, filters = {}) {
   if (canViewAll(user)) return all;
   if (user.role === 'supervisor') return all
     .filter((v) => store.trackAllows(user.tracks || user.track, trackOfTeacher(v.teacher_id)))
+    .filter((v) => {
+      if (!user.specialty_id) return true;
+      const _t = store.teacher(v.teacher_id);
+      const _sid = (_t && _t.specialty_id) || v.specialty_id;
+      return String(_sid) === String(user.specialty_id);
+    })
     .filter((v) => inAdmin(user, v.school_id));
   if (user.role === 'school') return all.filter((v) => String(v.school_id) === String(user.school_id));
   return [];
