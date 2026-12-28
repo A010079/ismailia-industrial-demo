@@ -533,7 +533,7 @@ window.APP_CONFIG = {
 /* ---------------------------------------------- تحديث تلقائي للنسخة
    GitHub Pages بيخزّن index.html عشر دقايق (max-age=600)، فالتحديثات بتتأخر.
    بنجيب الملف من غير كاش ونقارن رقم النسخة، ولو فيه أحدث بنعيد التحميل عليه. */
-const BUILD_ID = 'b-2026-12-28-2355';
+const BUILD_ID = 'b-2026-12-29-0005';
 (async () => {
   try {
     const r = await fetch('index.html?cb=' + Date.now(), { cache: 'no-store' });
@@ -936,8 +936,8 @@ function termLabel(term) {
    قواعد: حد الملف المختار ٢ م.ب، وبعد الضغط لازم ينزل تحت ١٠٠ ك.ب،
    وبنتحقق إن الصورة مش مستخدمة قبل كده (SHA-256). */
 
-const MAX_INPUT_BYTES = 2 * 1024 * 1024;      // ٢ م.ب قبل الضغط
-const MAX_SAVED_BYTES = 100 * 1024;           // ١٠٠ ك.ب بعد الضغط
+const MAX_INPUT_BYTES = 30 * 1024 * 1024;     // ٣٠ م.ب كحد أقصى للملف الأصلي (حماية من ملفات ضخمة بس)
+const MAX_SAVED_BYTES = 600 * 1024;           // ٦٠٠ ك.ب بعد الضغط (base64 ≈ ٨٠٠ ك.ب < حد الوثيقة ١ م.ب)
 const MAX_DOC_BYTES = 900 * 1024;             // هامش أمان تحت حد ١ م.ب للوثيقة
 
 function humanSize(bytes) {
@@ -945,26 +945,47 @@ function humanSize(bytes) {
   return Math.max(1, Math.round(bytes / 1024)) + ' ك.ب';
 }
 
-async function compressImage(file, { maxWidth = 1000, maxBytes = MAX_SAVED_BYTES } = {}) {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, maxWidth / bitmap.width);
-  const w = Math.max(1, Math.round(bitmap.width * scale));
-  const h = Math.max(1, Math.round(bitmap.height * scale));
-  const canvas = document.createElement('canvas');
-  canvas.width = w; canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, w, h);
-  ctx.drawImage(bitmap, 0, 0, w, h);
+/* قراءة الصورة: createImageBitmap بتفشل مع HEIC في بعض المتصفحات، فبنرجع لـ <img> */
+async function loadImageSource(file) {
+  try { return await createImageBitmap(file); } catch (e) { /* نجرب img */ }
+  const url = URL.createObjectURL(file);
+  try {
+    return await new Promise((res, rej) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = () => rej(new Error('decode'));
+      i.src = url;
+    });
+  } finally { setTimeout(() => URL.revokeObjectURL(url), 8000); }
+}
 
-  let quality = 0.85;
-  let blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', quality));
-  while (blob && blob.size > maxBytes && quality > 0.3) {
-    quality -= 0.1;
-    blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', quality));
+/* ضغط تدريجي: بنجرّب أبعاد أصغر وجودة أقل لحد ما الصورة تدخل تحت الحد */
+async function compressImage(file, { widths = [1800, 1400, 1100, 900, 720, 560], maxBytes = MAX_SAVED_BYTES } = {}) {
+  const src = await loadImageSource(file);
+  const sw = src.width || src.naturalWidth;
+  const sh = src.height || src.naturalHeight;
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  let best = null;
+  for (const maxWidth of widths) {
+    const scale = Math.min(1, maxWidth / sw);
+    const w = Math.max(1, Math.round(sw * scale));
+    const h = Math.max(1, Math.round(sh * scale));
+    canvas.width = w; canvas.height = h;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(src, 0, 0, w, h);
+    for (let q = 0.85; q >= 0.4; q -= 0.1) {
+      const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', q));
+      if (!blob) continue;
+      if (!best || blob.size < best.size) best = blob;
+      if (blob.size <= maxBytes) { best = blob; break; }
+    }
+    if (best && best.size <= maxBytes) break;
   }
+  if (!best) throw new Error('تعذّر ضغط الصورة');
   const name = file.name.replace(/\.[^.]+$/, '') + '.jpg';
-  return new File([blob], name, { type: 'image/jpeg' });
+  return new File([best], name, { type: 'image/jpeg' });
 }
 
 async function sha256Hex(arrayBuffer) {
@@ -982,7 +1003,7 @@ async function prepareSignature(file) {
 
   // ١) الحد قبل أي معالجة
   if (file.size > MAX_INPUT_BYTES) {
-    throw new Error(`حجم الملف ${humanSize(file.size)} أكبر من الحد المسموح (٢ م.ب). صوّر الدفتر بجودة أقل أو اضغط الصورة قبل الرفع.`);
+    throw new Error(`حجم الملف ${humanSize(file.size)} أكبر من ٣٠ م.ب — اختار صورة أصغر.`);
   }
   if (!file.type || !file.type.startsWith('image/')) {
     throw new Error('صورة التوقيع لازم تكون صورة (JPG/PNG). ملفات PDF غير مقبولة في الوضع الحالي.');
@@ -998,7 +1019,7 @@ async function prepareSignature(file) {
 
   // ٣) الحد بعد الضغط
   if (compressed.size > MAX_SAVED_BYTES) {
-    throw new Error(`بعد الضغط الحجم لسه ${humanSize(compressed.size)} — أكبر من الحد (١٠٠ ك.ب). صوّر الدفتر من مسافة أبعد أو بجودة أقل.`);
+    throw new Error(`تعذّر ضغط الصورة للمستوى المطلوب (${humanSize(compressed.size)}) — جرّب تصوير الدفتر من مسافة أبعد شوية أو بصورة أوضح.`);
   }
 
   // ٤) البصمة
@@ -3012,7 +3033,7 @@ async function visitForm(ctx) {
     <div class="card">
       <div class="card-h"><h2>صورة توقيع الدفتر</h2><div class="grow"></div><span class="pill">إثبات المتابعة</span></div>
       <div class="card-b"><div class="form-grid">
-        <div class="field"><label>صورة التوقيع (JPG أو PNG — حتى ٢ ميجابايت)</label>
+        <div class="field"><label>صورة التوقيع (JPG أو PNG — بتتضغط تلقائيًا قبل الحفظ)</label>
           <input type="file" name="signature" id="sig-input" accept="image/*" class="hidden-file">
           <label for="sig-input" class="btn btn-primary file-btn">📷 التقاط صورة / اختيار صورة</label>
           <span class="hint" id="sig-name">صوّر صفحة الدفتر الموقّعة. بتتضغط تلقائيًا لأقل من ١٠٠ ك.ب. مطلوبة للمتابعة المكتملة.</span></div>
