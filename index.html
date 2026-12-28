@@ -1248,7 +1248,7 @@ const store = {
       await primeToken(user);
       await loadAll().catch(() => {});
       const p = profileOf(user.uid);
-      if (p && p.active) _me = { ...p, email: user.email };
+      if (p && p.active) _me = this.users().find((u) => String(u.id) === String(p.id)) || { ...p, email: user.email };
       await this.ensureBaseData().catch(() => {});
     }
     this.ready = true;
@@ -1364,7 +1364,7 @@ const store = {
       return _me;
     }
     if (!p.active) { await fbSignOut(auth); throw new Error('الحساب موقوف — كلّم مكتب التوجيه'); }
-    _me = { ...p, email: cred.user.email };
+    _me = this.users().find((u) => String(u.id) === String(p.id)) || { ...p, email: cred.user.email };
     await updateDoc(doc(db, 'users', cred.user.uid), { last_login: new Date().toISOString() }).catch(() => {});
     await this.ensureBaseData().catch(() => {});
     this.audit('login', 'user', cred.user.uid, email);
@@ -2020,7 +2020,9 @@ function visibleTeachers(user, opts = {}) {
   const rows = store.teachers(opts);
   if (canViewAll(user)) return rows;
   if (user.role === 'supervisor') {
-    const base = rows.filter((t) => store.trackAllows(user.tracks || user.track, t.track));
+    // الموجه الفني يشوف مدرسين تخصصه بس — opts.all معناه عرض صريح لكل التخصصات
+    const base = rows.filter((t) => store.trackAllows(user.tracks || user.track, t.track)
+      && (opts.all || !user.specialty_id || String(t.specialty_id) === String(user.specialty_id)));
     return opts.all ? base : base.filter((t) => inAdmin(user, t.school_id));
   }
   if (user.role === 'school') return rows.filter((t) => String(t.school_id) === String(user.school_id));
