@@ -582,6 +582,18 @@ function dateAr(v) {
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }
 
+/* وقت مصر الحالي — التاريخ والوقت اللي بيتسجلوا تلقائيًا مع المتابعة */
+function cairoNow() {
+  const now = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(now).reduce((acc, x) => { acc[x.type] = x.value; return acc; }, {});
+  const hour = parts.hour === '24' ? '00' : parts.hour;
+  return { date: parts.year + '-' + parts.month + '-' + parts.day, time: hour + ':' + parts.minute };
+}
+
 function todayISO() {
   const d = new Date();
   const p = (n) => String(n).padStart(2, '0');
@@ -2687,6 +2699,7 @@ async function visitForm(ctx) {
   if (isEdit && !canEditVisit(user, visit)) {
     return { html: `<div class="card"><div class="card-b"><div class="empty"><b>لا يمكنك تعديل هذه المتابعة</b></div></div></div>` };
   }
+  const lockDT = !canEditVisit(user);
   const criteria = store.criteria();
   const oldAnswers = visit
     ? Object.fromEntries(store.scores(visit.id).map((s) => [s.criterion_id, s.answer]))
@@ -2723,10 +2736,11 @@ async function visitForm(ctx) {
       <div class="card-h"><h2>بيانات الزيارة</h2></div>
       <div class="card-b"><div class="form-grid">
         <div class="field"><label>تاريخ المتابعة <span class="req">*</span></label>
-          ${dateField('visit_date', visit ? visit.visit_date : todayISO(), 'required')}</div>
+          ${dateField('visit_date', visit ? visit.visit_date : cairoNow().date, lockDT ? 'required readonly' : 'required')}
+          <span class="hint">${lockDT ? 'بيتسجل تلقائيًا بتاريخ لحظة التسجيل — تعديله من مسؤول النظام فقط.' : 'تقدر تعدّل التاريخ (مسؤول النظام).'}</span></div>
         <div class="field"><label>وقت المتابعة <span class="req">*</span></label>
-          <input type="time" name="visit_time" required value="${visit && visit.visit_time ? esc(visit.visit_time) : nowHM()}">
-          <span class="hint">الوقت اللي اتعملت فيه الزيارة — بيتسجل مع المتابعة.</span></div>
+          <input type="time" name="visit_time" required ${lockDT ? 'readonly' : ''} value="${visit && visit.visit_time ? esc(visit.visit_time) : cairoNow().time}">
+          <span class="hint">${lockDT ? 'بيتسجل تلقائيًا بوقت لحظة التسجيل (توقيت مصر) — تعديله من مسؤول النظام فقط.' : 'تقدر تعدّل الوقت (مسؤول النظام).'}</span></div>
         <div class="field"><label>نوع المتابعة</label>
           <select name="visit_type">${TYPES.map((x) => `<option ${visit && visit.visit_type === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
         <div class="field"><label>الصف / الفصل</label>
@@ -2923,7 +2937,8 @@ async function visitForm(ctx) {
         e.preventDefault();
         const form = e.target;
         const fd = new FormData(form);
-        const isoDate = toISO(fd.get('visit_date'));
+        const cairo = cairoNow();
+        const isoDate = isEdit ? toISO(fd.get('visit_date')) : cairo.date;
         const errBox0 = root.querySelector('#form-error');
         if (!isoDate) {
           errBox0.innerHTML = '<div class="flash bad">تاريخ المتابعة غير صحيح — اكتبه بالشكل يوم/شهر/سنة، مثال: 21/12/2026</div>';
@@ -2934,7 +2949,7 @@ async function visitForm(ctx) {
         const payload = {
           teacher_id: t.id,
           visit_date: isoDate,
-          visit_time: fd.get('visit_time') || '',
+          visit_time: isEdit ? (fd.get('visit_time') || '') : cairo.time,
           visit_type: fd.get('visit_type'),
           class_name: fd.get('class_name'),
           lesson_topic: fd.get('lesson_topic'),
