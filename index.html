@@ -694,13 +694,14 @@ const schoolLabel = (s) => s ? s.name + (s.stage ? ' — ' + s.stage : '') : '�
 const ROLE_LABELS = {
   super_admin: 'مسؤول النظام',
   guidance: 'مدير مكتب التوجيه',
+  general_supervisor: 'موجه عام',
   director_technical: 'مدير عام التعليم الفني',
   director_industrial: 'مدير عام التعليم الصناعي',
   supervisor: 'موجه فني',
   school: 'مدير مدرسة',
 };
 
-const VIEW_ALL = ['super_admin', 'guidance', 'director_technical', 'director_industrial'];
+const VIEW_ALL = ['super_admin', 'guidance', 'general_supervisor', 'director_technical', 'director_industrial'];
 // مدير عام التعليم الصناعي: عرض فقط — بيشوف كل الإدارات وكل التخصصات، ومش بيضيف ولا بيعدّل ولا بيسجّل متابعة
 const MANAGE_DATA = ['super_admin', 'guidance', 'director_technical'];
 const VIEW_ONLY = ['director_industrial'];
