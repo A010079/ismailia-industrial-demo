@@ -1682,8 +1682,9 @@ const store = {
       this._visits = asRows(snap);
       _dirty = false;
       _loadedAt = Date.now();
+      _writeLocal('visits', { visits: this._visits, scores: this._scores || {}, attachments: this._attachments || [] });
       if (typeof onChange === 'function') onChange();
-    }, (e) => console.error('watchVisits', e));
+    }, (e) => { console.error('watchVisits', e); _staleData = true; showStaleBanner(); });
     return this._unsubVisits;
   },
 
