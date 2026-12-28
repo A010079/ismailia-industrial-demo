@@ -1672,9 +1672,7 @@ const store = {
   },
 
   async updateVisit(id, payload, file, supSig) {
-    if (!_me || _me.role !== 'supervisor') throw new Error('تعديل المتابعات من صلاحية الموجه الفني فقط');
-    const _own = this.visit(id);
-    if (_own && String(_own.supervisor_id) !== String(_me.id)) throw new Error('المتابعة دي مش بتاعتك — التعديل لصاحبها فقط');
+    if (!_me || _me.role !== 'super_admin') throw new Error('تعديل المتابعات من صلاحية مسؤول النظام فقط');
     if (file) await this.assertSignatureUnique(file.hash, id);
     const criteria = this.criteria();
     const ans = answersOf(criteria, payload);
@@ -1757,9 +1755,7 @@ const store = {
   },
 
   async deleteVisit(id) {
-    if (!_me || _me.role !== 'supervisor') throw new Error('حذف المتابعات من صلاحية الموجه الفني صاحب المتابعة فقط');
-    const _ownV = this.visit(id);
-    if (_ownV && String(_ownV.supervisor_id) !== String(_me.id)) throw new Error('المتابعة دي مش بتاعتك — الحذف لصاحبها فقط');
+    if (!_me || _me.role !== 'super_admin') throw new Error('حذف المتابعات من صلاحية مسؤول النظام فقط');
     for (const a of this.attachments(id)) {
       if (a.sig_id) await deleteDoc(doc(db, 'visit_signatures', a.sig_id)).catch(() => {});
       if (a.hash) await deleteDoc(doc(db, 'signature_hashes', a.hash)).catch(() => {});
@@ -2035,12 +2031,9 @@ function visibleTeachers(user, opts = {}) {
   return [];
 }
 
-// المتابعات: الإنشاء والتعديل والحذف للموجه الفني صاحب المتابعة فقط — أي دور تاني عرض فقط
+// المتابعات: الإنشاء للموجه الفني فقط — التعديل والحذف لمسؤول النظام فقط — أي دور تاني عرض فقط
 const canCreateVisit = (user) => !!user && user.role === 'supervisor';
-function canEditVisit(user, v) {
-  return !!user && user.role === 'supervisor' && String(v.supervisor_id) === String(user.id) &&
-    String(v.specialty_id) === String(user.specialty_id);
-}
+const canEditVisit = (user) => !!user && user.role === 'super_admin';
 
 const inTermLocal = (d, t) => !!t && !!d && String(d) >= String(t.start_date) && String(d) <= String(t.end_date);
 
