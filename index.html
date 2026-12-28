@@ -527,12 +527,13 @@ window.APP_CONFIG = {
 </script>
 <!-- قراءة ملفات Excel (xlsx) للاستيراد -->
 <script src="xlsx.full.min.js" defer></script>
+<script src="data-snapshot.js"></script>
 
 <script type="module">
 /* ---------------------------------------------- تحديث تلقائي للنسخة
    GitHub Pages بيخزّن index.html عشر دقايق (max-age=600)، فالتحديثات بتتأخر.
    بنجيب الملف من غير كاش ونقارن رقم النسخة، ولو فيه أحدث بنعيد التحميل عليه. */
-const BUILD_ID = 'b-2026-12-28-2105';
+const BUILD_ID = 'b-2026-12-28-2345';
 (async () => {
   try {
     const r = await fetch('index.html?cb=' + Date.now(), { cache: 'no-store' });
@@ -1300,6 +1301,10 @@ const asRows = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 --------------------------------------------------------------------------- */
 const CACHE_TTL_MS = 10 * 60 * 1000; // ١٠ دقايق للبيانات الثابتة
 let _staleData = false;
+let _snapMode = false;
+const _SNAP = (window.ISM_SNAPSHOT && window.ISM_SNAPSHOT.collections) ? window.ISM_SNAPSHOT : null;
+function _snapGet(name) { return (_SNAP && _SNAP.collections[name] !== undefined) ? _SNAP.collections[name] : null; }
+function _snapAtLabel() { return (_SNAP && _SNAP.at_label) ? _SNAP.at_label : ''; }
 function _cacheKey(name) { return 'ismail.cache.' + name; }
 function _readLocal(name) {
   try {
@@ -1322,6 +1327,8 @@ async function readColCached(name) {
     return rows;
   } catch (e) {
     if (local) { _staleData = true; return local.data; }
+    const s = _snapGet(name);
+    if (s !== null) { _staleData = true; _snapMode = true; return s; }
     throw e;
   }
 }
@@ -1342,8 +1349,10 @@ async function loadAll(force = false) {
       settings = Object.fromEntries(set.docs.map((d) => [d.id, d.data().value]));
       _writeLocal('settings', settings);
     } catch (e) {
-      settings = setLocal ? setLocal.data : {};
+      const s = _snapGet('settings');
+      settings = setLocal ? setLocal.data : (s || {});
       if (setLocal) _staleData = true;
+      else if (s) { _staleData = true; _snapMode = true; }
     }
   }
   _cache = {
@@ -1360,7 +1369,9 @@ function showStaleBanner() {
   d.id = 'stale-banner';
   d.className = 'no-print';
   d.style.cssText = 'position:fixed;bottom:0;left:0;right:0;background:#8a6410;color:#fff;padding:8px 12px;font-size:12.5px;text-align:center;z-index:120;line-height:1.6';
-  d.textContent = 'النسخة دي من آخر تحميل محفوظ على الجهاز — الاتصال بقاعدة البيانات متوقف مؤقتًا (حصة القراءة). التعديلات بتتحفظ لما الاتصال يرجع.';
+  d.textContent = _snapMode
+    ? ('نسخة عرض — البيانات محدّثة آخر مرة ' + (_snapAtLabel() || 'غير معروف') + ' — أي متابعة جديدة بتتحفظ على السيرفر وبتظهر هنا فورًا.')
+    : 'النسخة دي من آخر تحميل محفوظ على الجهاز — الاتصال بقاعدة البيانات متوقف مؤقتًا (حصة القراءة). التعديلات بتتحفظ لما الاتصال يرجع.';
   document.body.appendChild(d);
   document.body.style.paddingBottom = '54px';
 }
@@ -1702,7 +1713,19 @@ const store = {
     } catch (e) {
       // حصة القراءة خلصت أو الاتصال واقف: نشتغل بآخر نسخة محفوظة على الجهاز
       const local = _readLocal('visits');
-      if (!local) throw e;
+      if (!local) {
+        const sv = _snapGet('visits');
+        if (sv) {
+          _staleData = true; _snapMode = true;
+          this._visits = sv.visits || [];
+          this._scores = sv.scores || {};
+          this._attachments = sv.attachments || [];
+          _loadedAt = Date.now(); _dirty = false;
+          showStaleBanner();
+          return this._visits;
+        }
+        throw e;
+      }
       _staleData = true;
       this._visits = (local.data && local.data.visits) || [];
       this._scores = (local.data && local.data.scores) || {};
@@ -1842,6 +1865,13 @@ const store = {
     if (file) await this._uploadSignature(ref2.id, file);
     if (supSig) await this._uploadSignature(ref2.id, supSig, 'supervisor_signature');
     this.audit('create_visit', 'visit', ref2.id, t.name);
+    // إظهار فوري: المتابعة بتتضاف للقايم على الجهاز حتى لو قراءة السيرفر متوقفة
+    this._visits = (this._visits || []).concat([{ id: ref2.id, ...row }]);
+    this._scores = this._scores || {};
+    this._scores[ref2.id] = ans.rows;
+    _writeLocal('visits', { visits: this._visits, scores: this._scores, attachments: this._attachments || [] });
+    _loadedAt = Date.now();
+    _dirty = false;
     return { id: ref2.id, ...row };
   },
 
