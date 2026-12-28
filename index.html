@@ -1160,7 +1160,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
   getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
-  query, where, serverTimestamp, writeBatch,
+  query, where, serverTimestamp, writeBatch, onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 
@@ -1384,6 +1384,7 @@ const store = {
   },
 
   async signOut() {
+    if (this._unsubVisits) { try { this._unsubVisits(); } catch (e) { /* ignore */ } this._unsubVisits = null; }
     await fbSignOut(auth);
     _me = null;
     _cache = { administrations: [], specialties: [], criteria: [], schools: [], teachers: [], users: [], settings: {} };
@@ -1540,6 +1541,18 @@ const store = {
   },
 
   needsLoad() { return _dirty || (Date.now() - _loadedAt) > TTL_MS; },
+
+  // متابعة لحظية: أي متابعة تتسجل بتظهر عند كل المستخدمين من غير تحديث الصفحة
+  watchVisits(onChange) {
+    if (this._unsubVisits) return this._unsubVisits;
+    this._unsubVisits = onSnapshot(col('visits'), (snap) => {
+      this._visits = asRows(snap);
+      _dirty = false;
+      _loadedAt = Date.now();
+      if (typeof onChange === 'function') onChange();
+    }, (e) => console.error('watchVisits', e));
+    return this._unsubVisits;
+  },
 
   async loadVisits(force = false) {
     if (!force && !this.needsLoad()) return this._visits || [];
@@ -4762,6 +4775,14 @@ async function render() {
 
   const { path, query } = parseHash();
   if (store.loadVisits) { try { await store.loadVisits(); } catch (e) { console.error(e); } }
+  // تحديث لحظي لقوايم المتابعات (بدون ما يقطع نماذج التسجيل/التعديل)
+  if (store.watchVisits && !store._unsubVisits) {
+    store.watchVisits(() => {
+      const h = location.hash || '#/';
+      if (h.indexOf('/visits/new') >= 0 || /\/edit$/.test(h)) return;
+      render();
+    });
+  }
   const settings = store.settings();
   const match = ROUTES.find(([rx]) => rx.test(path));
   if (!match) {
