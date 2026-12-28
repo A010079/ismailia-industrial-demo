@@ -3917,7 +3917,9 @@ function printReport(ctx) {
   const { user } = ctx;
   const kind = ctx.params[0];
   const id = ctx.params[1];
-  if (!canViewAll(user)) return { html: '<div class="empty"><b>مش من صلاحيتك</b></div>' };
+  // الموجه الفني يطبع تقرير تخصصه هو بس
+  const ownSpecReport = user && user.role === 'supervisor' && kind === 'spec' && String(id) === String(user.specialty_id);
+  if (!canViewAll(user) && !ownSpecReport) return { html: '<div class="empty"><b>مش من صلاحيتك</b></div>' };
   const term = currentTerm(store);
   const required = requiredPerTerm(store);
   const schools = store.schools();
