@@ -352,6 +352,13 @@ table.tbl tr:last-child td{border-bottom:0}
   }
   /* منع تكبير الشاشة تلقائيًا على iOS: خط الحقول ١٦px على الأقل */
   input, select, textarea { font-size: 16px !important; }
+  /* التشيك بوكس والراديو بحجمهم الطبيعي (مش عرض كامل) */
+  input[type="checkbox"], input[type="radio"] {
+    width: 20px !important; height: 20px !important; min-width: 20px !important;
+    flex: 0 0 20px; margin: 0; padding: 0; accent-color: var(--green);
+  }
+  label { white-space: normal; }
+  .modal-b label { display: flex; align-items: center; gap: 8px; }
   .btn, .btn-sm { min-height: 40px; }
   .row-acts { flex-wrap: wrap; gap: 8px; }
   /* أزرار ثابتة ميغطّيش المحتوى */
