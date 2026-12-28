@@ -3666,6 +3666,62 @@ function roster(ctx) {
 
 
 /* ------------------------------------------------------------ الحسابات */
+/* ------------------------------------------------------- الموجهون حسب التخصص */
+function supervisorsView(ctx) {
+  const users = store.users().filter((u) => u.role === 'supervisor');
+  const specs = store.specialties();
+  const trackChips = (u) => {
+    const list = Array.isArray(u.tracks) ? u.tracks : (u.track ? [u.track] : []);
+    const has = (k) => list.includes(k) || list.includes('both');
+    const chips = [];
+    if (has('science')) chips.push('<span class="badge g-none">علمي</span>');
+    if (has('practical')) chips.push('<span class="badge draft">عملي</span>');
+    if (has('industrial')) chips.push('<span class="badge done">تعليم صناعي</span>');
+    return chips.length ? chips.join(' ') : '<span class="badge g-w">غير محدد</span>';
+  };
+  const byPlan = (a, b) => (Number(a.plan_no) || 999) - (Number(b.plan_no) || 999)
+    || String(a.full_name).localeCompare(String(b.full_name), 'ar');
+  const groups = specs
+    .map((s) => ({ id: s.id, name: s.name, list: users.filter((u) => String(u.specialty_id) === String(s.id)).sort(byPlan) }))
+    .filter((g) => g.list.length);
+  const noSpec = users.filter((u) => !u.specialty_id).sort(byPlan);
+  const table = (list) => `
+    <div class="card-b tight"><div class="tbl-wrap"><table class="tbl">
+      <thead><tr><th class="num">م</th><th>الاسم</th><th>البريد الإلكتروني</th><th>المسار</th><th>الحالة</th></tr></thead>
+      <tbody>${list.map((u, i) => `<tr>
+        <td class="num">${u.plan_no || (i + 1)}</td>
+        <td><b>${esc(u.full_name)}</b></td>
+        <td dir="ltr" style="text-align:right"><code>${esc(u.email)}</code></td>
+        <td>${trackChips(u)}</td>
+        <td>${u.active === false ? '<span class="badge g-none">موقوف</span>' : '<span class="badge done">نشط</span>'}</td>
+      </tr>`).join('')}</tbody>
+    </table></div></div>`;
+
+  const html = `
+  <div class="page-head">
+    <div class="grow">
+      <div class="crumb"><a href="#/">الرئيسية</a> / الموجهون</div>
+      <h1>الموجهون حسب التخصص</h1>
+      <p class="muted">${users.length} موجه موزّعين على ${groups.length} تخصص — كل موجه تحت تخصصه.</p>
+    </div>
+    <div class="btn-row">
+      <a class="btn" href="#/admin/users">إدارة الحسابات</a>
+    </div>
+  </div>
+  ${groups.map((g) => `
+  <div class="card">
+    <div class="card-h"><h2>${esc(g.name)}</h2><div class="grow"></div><span class="pill">${g.list.length} موجه</span></div>
+    ${table(g.list)}
+  </div>`).join('')}
+  ${noSpec.length ? `<div class="card">
+    <div class="card-h"><h2>بدون تخصص</h2><div class="grow"></div><span class="pill">${noSpec.length}</span></div>
+    ${table(noSpec)}
+  </div>` : ''}
+  ${!users.length ? '<div class="card"><div class="card-b"><div class="empty"><b>مفيش موجهين مسجلين</b>الحسابات بتتعمل من صفحة «الحسابات والصلاحيات».</div></div></div>' : ''}`;
+
+  return { html };
+}
+
 function adminUsers(ctx) {
   const { user } = ctx;
   if (!canManageUsers(user)) return { html: `<div class="card"><div class="card-b"><div class="empty"><b>مش من صلاحيتك</b></div></div></div>` };
@@ -4379,7 +4435,7 @@ const V = { dashboard: dashboard, schools: schools, school: school, teacher: tea
 
 
 
-const A = { adminUsers: adminUsers, adminSchools: adminSchools, adminTeachers: adminTeachers, adminCriteria: adminCriteria, adminImport: adminImport, adminAudit: adminAudit, adminTerms: adminTerms, adminSettings: adminSettings };
+const A = { supervisors: supervisorsView, adminUsers: adminUsers, adminSchools: adminSchools, adminTeachers: adminTeachers, adminCriteria: adminCriteria, adminImport: adminImport, adminAudit: adminAudit, adminTerms: adminTerms, adminSettings: adminSettings };
 
 const app = document.getElementById('app');
 
@@ -4395,6 +4451,7 @@ const ROUTES = [
   [/^\/reports$/, reports, 'reports'],
   [/^\/alerts$/, alerts, 'alerts'],
   [/^\/roster$/, roster, 'roster'],
+  [/^\/supervisors$/, A.supervisors, 'supervisors'],
   [/^\/admin$/, A.adminSchools, 'admin'],
   [/^\/admin\/users$/, A.adminUsers, 'admin'],
   [/^\/admin\/schools$/, A.adminSchools, 'admin'],
@@ -4429,6 +4486,7 @@ function shell(user, settings, navKey, bodyHtml) {
     ['#/alerts', 'التنبيهات', 'alerts', true],
     ['#/reports', 'التقارير', 'reports', true],
     ['#/roster', 'كادر التخصص', 'roster', true],
+    ['#/supervisors', 'الموجهون', 'supervisors', true],
     ['#/admin/import', 'استيراد Excel', 'admin', canManageData(user)],
     ['#/admin/users', 'الإدارة', 'admin', canManageUsers(user) || canManageData(user)],
   ].filter((x) => x[3]);
@@ -4758,3 +4816,4 @@ window.App = { store, render };
 </script>
 </body>
 </html>
+
