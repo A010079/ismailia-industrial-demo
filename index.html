@@ -533,7 +533,7 @@ window.APP_CONFIG = {
 /* ---------------------------------------------- تحديث تلقائي للنسخة
    GitHub Pages بيخزّن index.html عشر دقايق (max-age=600)، فالتحديثات بتتأخر.
    بنجيب الملف من غير كاش ونقارن رقم النسخة، ولو فيه أحدث بنعيد التحميل عليه. */
-const BUILD_ID = 'b-2026-12-28-2345';
+const BUILD_ID = 'b-2026-12-28-2355';
 (async () => {
   try {
     const r = await fetch('index.html?cb=' + Date.now(), { cache: 'no-store' });
@@ -1305,6 +1305,9 @@ let _snapMode = false;
 const _SNAP = (window.ISM_SNAPSHOT && window.ISM_SNAPSHOT.collections) ? window.ISM_SNAPSHOT : null;
 function _snapGet(name) { return (_SNAP && _SNAP.collections[name] !== undefined) ? _SNAP.collections[name] : null; }
 function _snapAtLabel() { return (_SNAP && _SNAP.at_label) ? _SNAP.at_label : ''; }
+function _sigKey(id) { return 'ismail.sig.' + id; }
+function _readSig(id) { try { return localStorage.getItem(_sigKey(id)) || ''; } catch (e) { return ''; } }
+function _writeSig(id, data) { try { localStorage.setItem(_sigKey(id), data); } catch (e) { /* ممتلئ */ } }
 function _cacheKey(name) { return 'ismail.cache.' + name; }
 function _readLocal(name) {
   try {
@@ -1676,6 +1679,8 @@ const store = {
   async attachmentURL(att) {
     if (att._url) return att._url;
     if (!att.sig_id) return '';
+    const cached = _readSig(att.sig_id);
+    if (cached) { att._url = cached; return cached; }
     try {
       const snap = await getDoc(doc(db, 'visit_signatures', att.sig_id));
       if (!snap.exists()) return '';
@@ -1929,8 +1934,9 @@ const store = {
   // منع تكرار الصورة: وثيقة واحدة لكل بصمة → قراءة واحدة
   async assertSignatureUnique(hash, ignoreVisitId = null) {
     if (!hash) return true;
-    const snap = await getDoc(doc(db, 'signature_hashes', hash));
-    if (snap.exists()) {
+    let snap = null;
+    try { snap = await getDoc(doc(db, 'signature_hashes', hash)); } catch (e) { return true; }
+    if (snap && snap.exists()) {
       const data = snap.data() || {};
       if (String(data.visit_id) !== String(ignoreVisitId || '')) {
         throw new Error('الصورة دي مستخدمة قبل كده في متابعة تانية');
@@ -1953,11 +1959,19 @@ const store = {
         visit_id: visitId, sig_id: sigRef.id, size: sig.size, created_at: new Date().toISOString(),
       });
     }
-    await addDoc(col('attachments'), {
+    const attRef = await addDoc(col('attachments'), {
       visit_id: visitId, sig_id: sigRef.id, hash: sig.hash, filename: sig.file.name,
       mime: 'image/jpeg', size: sig.size, kind,
       uploaded_by: _me.id, created_at: new Date().toISOString(),
     });
+    // الصورة بتتحفظ كمان على الجهاز عشان تظهر حتى لو قراءة السيرفر متوقفة
+    _writeSig(sigRef.id, data);
+    this._attachments = (this._attachments || []).concat([{
+      id: attRef.id, visit_id: visitId, sig_id: sigRef.id, hash: sig.hash,
+      filename: sig.file.name, mime: 'image/jpeg', size: sig.size, kind,
+      uploaded_by: _me.id, created_at: new Date().toISOString(),
+    }]);
+    _writeLocal('visits', { visits: this._visits || [], scores: this._scores || {}, attachments: this._attachments });
     return { sig_id: sigRef.id, hash: sig.hash };
   },
 
@@ -2999,7 +3013,7 @@ async function visitForm(ctx) {
       <div class="card-h"><h2>صورة توقيع الدفتر</h2><div class="grow"></div><span class="pill">إثبات المتابعة</span></div>
       <div class="card-b"><div class="form-grid">
         <div class="field"><label>صورة التوقيع (JPG أو PNG — حتى ٢ ميجابايت)</label>
-          <input type="file" name="signature" id="sig-input" accept="image/*" capture="environment" class="hidden-file">
+          <input type="file" name="signature" id="sig-input" accept="image/*" class="hidden-file">
           <label for="sig-input" class="btn btn-primary file-btn">📷 التقاط صورة / اختيار صورة</label>
           <span class="hint" id="sig-name">صوّر صفحة الدفتر الموقّعة. بتتضغط تلقائيًا لأقل من ١٠٠ ك.ب. مطلوبة للمتابعة المكتملة.</span></div>
         <div class="field"><label>بيان التوقيع</label>
