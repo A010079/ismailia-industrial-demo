@@ -1297,6 +1297,7 @@ const store = {
 
   async createFirstAdmin({ full_name, email, password }) {
     if ((_cache.users || []).length) throw new Error('فيه حسابات على الموقع بالفعل');
+    if (_bootstrapReady === true) throw new Error('النظام متأسس بالفعل — الحسابات بتتضاف من صفحة إدارة الحسابات بدور محدد');
     const mail = String(email || '').trim().toLowerCase();
     if (!full_name || !full_name.trim()) throw new Error('اكتب الاسم بالكامل');
     if (!mail || !mail.includes('@')) throw new Error('بريد إلكتروني غير صحيح');
@@ -1838,6 +1839,7 @@ const store = {
 
   // إنشاء الحساب عبر تطبيق Firebase ثانوي — جلسة الأدمن ما بتتغيّرش
   async addUser(data) {
+    if (!data.role || !Object.prototype.hasOwnProperty.call(ROLE_LABELS, data.role)) throw new Error('اختر دور المستخدم — مفيش دور افتراضي');
     if (!data.email || !data.email.includes('@')) throw new Error('بريد إلكتروني غير صحيح');
     if (!data.password || data.password.length < 8) throw new Error('كلمة المرور ٨ أحرف على الأقل');
     if (data.role === 'supervisor' && !data.specialty_id) throw new Error('اختر تخصص الموجه');
@@ -1897,6 +1899,9 @@ const store = {
   async updateUser(id, patch) {
     const clean = { ...patch };
     delete clean.password;
+    if ('role' in clean && (!clean.role || !Object.prototype.hasOwnProperty.call(ROLE_LABELS, clean.role))) {
+      throw new Error('دور غير معروف — اختر دور من القائمة');
+    }
     await updateDoc(doc(db, 'users', id), clean);
     Object.assign(this.find('users', id) || {}, clean);
     this.audit('update_user', 'user', id, '');
@@ -4131,7 +4136,11 @@ function adminUsers(ctx) {
       <div class="field" style="margin-bottom:12px"><label>${u ? 'كلمة مرور جديدة (اتركها فاضية لو مش عايز تغيّرها)' : 'كلمة المرور <span class="req">*</span>'}</label>
         <input name="password" type="text" ${u ? '' : 'required'} placeholder="٨ أحرف على الأقل" dir="ltr"></div>
       <div class="field" style="margin-bottom:12px"><label>الدور <span class="req">*</span></label>
-        <select name="role">${Object.entries(ROLE_LABELS).map(([k, v]) => `<option value="${k}" ${u && u.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <select name="role" required>
+          <option value="" disabled ${u ? '' : 'selected'}>— اختر الدور (مفيش دور افتراضي) —</option>
+          ${Object.entries(ROLE_LABELS).map(([k, v]) => `<option value="${k}" ${u && u.role === k ? 'selected' : ''}>${v}</option>`).join('')}
+        </select>
+        <span class="hint">مفيش دور افتراضي — لازم تختار الدور بنفسك. أقل صلاحية: «مدير مدرسة» (عرض فقط لمدرسته).</span></div>
       <div class="field" style="margin-bottom:12px"><label>التخصص (للموجه)</label>
         <select name="specialty_id"><option value="">—</option>
           ${specs.map((s) => `<option value="${s.id}" ${u && u.specialty_id === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
