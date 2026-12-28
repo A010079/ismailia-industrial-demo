@@ -703,8 +703,13 @@ const ROLE_LABELS = {
 
 const VIEW_ALL = ['super_admin', 'guidance', 'general_supervisor', 'director_technical', 'director_industrial'];
 // مدير عام التعليم الصناعي: عرض فقط — بيشوف كل الإدارات وكل التخصصات، ومش بيضيف ولا بيعدّل ولا بيسجّل متابعة
-const MANAGE_DATA = ['super_admin', 'guidance', 'director_technical'];
+const MANAGE_DATA = ['super_admin', 'guidance'];
 const VIEW_ONLY = ['director_industrial'];
+// أدوار «عرض محدود»: ٦ صفحات بس (الرئيسية، المدارس والمدرسون، المتابعات، التنبيهات، التقارير، الملخص التنفيذي)
+const LIMITED_VIEW = ['general_supervisor', 'director_technical', 'director_industrial'];
+const isLimitedView = (u) => !!u && LIMITED_VIEW.includes(u.role);
+// كادر التخصص وقائمة الموجهين: لمسؤول النظام ومدير مكتب التوجيه فقط
+const canSeeRoster = (u) => canViewAll(u) && !isLimitedView(u);
 const MANAGE_USERS = ['super_admin'];
 
 const canViewAll = (u) => !!u && VIEW_ALL.includes(u.role);
@@ -3628,7 +3633,7 @@ const roleCls = (label) => {
 };
 
 function roster(ctx) {
-  if (!canViewAll(ctx.user)) {
+  if (!canSeeRoster(ctx.user)) {
     return { html: `<div class="card"><div class="card-b"><div class="empty"><b>مش من صلاحيتك</b><a href="#/">الرجوع للرئيسية</a></div></div></div>` };
   }
   const adminFilter = ctx.query.admin || '';
@@ -4012,7 +4017,7 @@ function printReport(ctx) {
 
 /* ------------------------------------------------------- الموجهون حسب التخصص */
 function supervisorsView(ctx) {
-  if (!canViewAll(ctx.user)) {
+  if (!canSeeRoster(ctx.user)) {
     return { html: `<div class="card"><div class="card-b"><div class="empty"><b>مش من صلاحيتك</b><a href="#/">الرجوع للرئيسية</a></div></div></div>` };
   }
   const users = store.users().filter((u) => u.role === 'supervisor');
@@ -4839,8 +4844,8 @@ function shell(user, settings, navKey, bodyHtml) {
     ['#/visits', 'المتابعات', 'visits', true],
     ['#/alerts', 'التنبيهات', 'alerts', true],
     ['#/reports', 'التقارير', 'reports', true],
-    ['#/roster', 'كادر التخصص', 'roster', canViewAll(user)],
-    ['#/supervisors', 'الموجهون', 'supervisors', canViewAll(user)],
+    ['#/roster', 'كادر التخصص', 'roster', canSeeRoster(user)],
+    ['#/supervisors', 'الموجهون', 'supervisors', canSeeRoster(user)],
     ['#/summary', 'الملخص التنفيذي', 'summary', canViewAll(user)],
     ['#/admin/import', 'استيراد Excel', 'admin', canManageData(user)],
     ['#/admin/users', 'الإدارة', 'admin', canManageUsers(user) || canManageData(user)],
