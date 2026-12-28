@@ -3627,8 +3627,8 @@ const roleCls = (label) => {
 };
 
 function roster(ctx) {
-  if (ctx.user && ctx.user.role === 'supervisor') {
-    return { html: `<div class="card"><div class="card-b"><div class="empty"><b>الصفحة دي مش متاحة لحساب الموجه الفني</b><a href="#/">الرجوع للرئيسية</a></div></div></div>` };
+  if (!canViewAll(ctx.user)) {
+    return { html: `<div class="card"><div class="card-b"><div class="empty"><b>مش من صلاحيتك</b><a href="#/">الرجوع للرئيسية</a></div></div></div>` };
   }
   const adminFilter = ctx.query.admin || '';
   const roleFilter = ctx.query.role || '';
@@ -4011,8 +4011,8 @@ function printReport(ctx) {
 
 /* ------------------------------------------------------- الموجهون حسب التخصص */
 function supervisorsView(ctx) {
-  if (ctx.user && ctx.user.role === 'supervisor') {
-    return { html: `<div class="card"><div class="card-b"><div class="empty"><b>الصفحة دي مش متاحة لحساب الموجه الفني</b><a href="#/">الرجوع للرئيسية</a></div></div></div>` };
+  if (!canViewAll(ctx.user)) {
+    return { html: `<div class="card"><div class="card-b"><div class="empty"><b>مش من صلاحيتك</b><a href="#/">الرجوع للرئيسية</a></div></div></div>` };
   }
   const users = store.users().filter((u) => u.role === 'supervisor');
   const specs = store.specialties();
@@ -4838,8 +4838,8 @@ function shell(user, settings, navKey, bodyHtml) {
     ['#/visits', 'المتابعات', 'visits', true],
     ['#/alerts', 'التنبيهات', 'alerts', true],
     ['#/reports', 'التقارير', 'reports', true],
-    ['#/roster', 'كادر التخصص', 'roster', user.role !== 'supervisor'],
-    ['#/supervisors', 'الموجهون', 'supervisors', user.role !== 'supervisor'],
+    ['#/roster', 'كادر التخصص', 'roster', canViewAll(user)],
+    ['#/supervisors', 'الموجهون', 'supervisors', canViewAll(user)],
     ['#/summary', 'الملخص التنفيذي', 'summary', canViewAll(user)],
     ['#/admin/import', 'استيراد Excel', 'admin', canManageData(user)],
     ['#/admin/users', 'الإدارة', 'admin', canManageUsers(user) || canManageData(user)],
