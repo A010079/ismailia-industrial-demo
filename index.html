@@ -1633,6 +1633,7 @@ const store = {
   },
 
   async createVisit(payload, file, supSig) {
+    if (!_me || _me.role !== 'supervisor') throw new Error('تسجيل المتابعات من صلاحية الموجه الفني فقط');
     this.assertTrackAllowed(this.teacher(payload.teacher_id));
     if (payload.status === 'completed' && !file) {
       throw new Error('المتابعة المكتملة لازم يكون معاها صورة توقيع الدفتر');
@@ -1671,6 +1672,9 @@ const store = {
   },
 
   async updateVisit(id, payload, file, supSig) {
+    if (!_me || _me.role !== 'supervisor') throw new Error('تعديل المتابعات من صلاحية الموجه الفني فقط');
+    const _own = this.visit(id);
+    if (_own && String(_own.supervisor_id) !== String(_me.id)) throw new Error('المتابعة دي مش بتاعتك — التعديل لصاحبها فقط');
     if (file) await this.assertSignatureUnique(file.hash, id);
     const criteria = this.criteria();
     const ans = answersOf(criteria, payload);
@@ -1753,6 +1757,9 @@ const store = {
   },
 
   async deleteVisit(id) {
+    if (!_me || _me.role !== 'supervisor') throw new Error('حذف المتابعات من صلاحية الموجه الفني صاحب المتابعة فقط');
+    const _ownV = this.visit(id);
+    if (_ownV && String(_ownV.supervisor_id) !== String(_me.id)) throw new Error('المتابعة دي مش بتاعتك — الحذف لصاحبها فقط');
     for (const a of this.attachments(id)) {
       if (a.sig_id) await deleteDoc(doc(db, 'visit_signatures', a.sig_id)).catch(() => {});
       if (a.hash) await deleteDoc(doc(db, 'signature_hashes', a.hash)).catch(() => {});
@@ -2020,9 +2027,10 @@ function visibleTeachers(user, opts = {}) {
   return [];
 }
 
+// المتابعات: الإنشاء والتعديل والحذف للموجه الفني صاحب المتابعة فقط — أي دور تاني عرض فقط
+const canCreateVisit = (user) => !!user && user.role === 'supervisor';
 function canEditVisit(user, v) {
-  if (canManageData(user)) return true;
-  return user.role === 'supervisor' && String(v.supervisor_id) === String(user.id) &&
+  return !!user && user.role === 'supervisor' && String(v.supervisor_id) === String(user.id) &&
     String(v.specialty_id) === String(user.specialty_id);
 }
 
@@ -2243,7 +2251,7 @@ function dashboard(ctx) {
           <td class="num">${r.count}</td>
           <td class="num"><b>${r.remaining}</b></td>
           <td><span class="badge ${r.cls}">${r.status}</span></td>
-          <td><div class="row-acts"><a class="btn btn-sm btn-primary" href="#/visits/new?teacher=${r.t.id}">زيارة</a>${canManageData(user) ? teacherMenuBtn(r.t.id) : ''}</div></td>
+          <td><div class="row-acts">${canCreateVisit(user) ? `<a class="btn btn-sm btn-primary" href="#/visits/new?teacher=${r.t.id}">زيارة</a>` : '<span class="muted" style="font-size:12.5px">عرض فقط</span>'}${canManageData(user) ? teacherMenuBtn(r.t.id) : ''}</div></td>
         </tr>`).join('')}</tbody></table></div>
         ${pendingRows.length > 12 ? `<div class="card-b"><span class="muted">معروض ١٢ من ${pendingRows.length} — استخدم صفحة المدرسة أو التقارير للباقي.</span></div>` : ''}`
         : (teachers.length
@@ -2438,7 +2446,7 @@ function school(ctx) {
             <td><span class="badge ${statOf(t.id).cls}">${statOf(t.id).status}</span></td>
             <td>${last ? dateAr(last.visit_date) : '—'}</td>
             <td class="num">${last ? yesBadge(last.yes_count, last.total_criteria) : '<span class="badge g-none">—</span>'}</td>
-            <td><div class="row-acts">${inScope && user.role !== 'school'
+            <td><div class="row-acts">${inScope && canCreateVisit(user)
               ? `<a class="btn btn-sm btn-primary" href="#/visits/new?teacher=${t.id}">متابعة جديدة</a>`
               : '<span class="muted" style="font-size:12.5px">عرض فقط</span>'}${canManageData(user) ? teacherMenuBtn(t.id) : ''}</div></td>
           </tr>`;
@@ -2527,7 +2535,7 @@ function teacher(ctx) {
   const required = requiredPerTerm(store);
   const termCount = visitsInTerm(visits, t.id, term);
   const tstat = statusOf(termCount, required);
-  const canVisit = t.active !== false && user.role !== 'school' && (canViewAll(user) || store.trackAllows(user.tracks || user.track, t.track));
+  const canVisit = t.active !== false && canCreateVisit(user) && store.trackAllows(user.tracks || user.track, t.track);
   const html = `
   <div class="page-head">
     <div class="grow">
@@ -2665,6 +2673,9 @@ async function visitForm(ctx) {
   const teacherId = visit ? visit.teacher_id : ctx.query.teacher;
   const t = store.teacher(teacherId);
   if (!t) return { html: `<div class="empty"><b>اختر مدرسًا أولًا</b><a href="#/schools">المدارس</a></div>` };
+  if (!isEdit && !canCreateVisit(user)) {
+    return { html: `<div class="card"><div class="card-b"><div class="empty"><b>تسجيل المتابعات من صلاحية الموجه الفني فقط</b>حسابك للعرض بدون تعديل — كلّم مكتب التوجيه لو محتاج صلاحية تسجيل متابعات.</div></div></div>` };
+  }
   if (user.role === 'supervisor' && !store.trackAllows(user.tracks || user.track, t.track)) {
     return { html: `<div class="card"><div class="card-b"><div class="empty"><b>خارج مسارك</b>الموجه يتابع مدرسين مساره بس — المدرس ده في المسار ${t.track === 'science' ? 'العلمي' : 'العملي'}.</div></div></div>` };
   }
@@ -3004,7 +3015,7 @@ async function visitView(ctx) {
   const files = store.attachments(v.id, 'signature');
   const supSigFile = store.attachments(v.id, 'supervisor_signature')[0] || null;
   const editable = canEditVisit(user, v);
-  const deletable = canManageData(user);
+  const deletable = canEditVisit(user, v);
 
   const html = `
   <div class="page-head no-print">
