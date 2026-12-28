@@ -502,6 +502,22 @@ window.APP_CONFIG = {
 <script src="xlsx.full.min.js" defer></script>
 
 <script type="module">
+/* ---------------------------------------------- تحديث تلقائي للنسخة
+   GitHub Pages بيخزّن index.html عشر دقايق (max-age=600)، فالتحديثات بتتأخر.
+   بنجيب الملف من غير كاش ونقارن رقم النسخة، ولو فيه أحدث بنعيد التحميل عليه. */
+const BUILD_ID = 'b-2026-12-28-2105';
+(async () => {
+  try {
+    const r = await fetch('index.html?cb=' + Date.now(), { cache: 'no-store' });
+    const t = await r.text();
+    const mm = t.match(/const BUILD_ID = '([^']+)'/);
+    if (!mm || mm[1] === BUILD_ID) return;
+    if (location.search.indexOf('v=' + encodeURIComponent(mm[1])) >= 0) return;
+    const base = location.pathname.replace(/[^\/]*$/, '') + 'index.html';
+    location.replace(base + '?v=' + encodeURIComponent(mm[1]) + (location.hash || ''));
+  } catch (e) { /* تجاهل */ }
+})();
+
 
 /* ===== pw.js ===== */
 /* pw.js — تخزين كلمات المرور وتحقّقها.
