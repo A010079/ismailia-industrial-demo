@@ -2198,10 +2198,14 @@ function dashboard(ctx) {
     visits: visits.filter((v) => v.admin_name === a.name).length,
   }));
   const maxVisits = Math.max(1, ...byAdmin.map((a) => a.visits));
-  const bySpec = store.specialties().map((s) => ({
+  // الموجه الفني يشوف توزيع تخصصه بس
+  const specList = (user.role === 'supervisor' && user.specialty_id)
+    ? store.specialties().filter((s) => String(s.id) === String(user.specialty_id))
+    : store.specialties();
+  const bySpec = specList.map((s) => ({
     ...s,
-    teachers: store.teachers().filter((t) => t.specialty_id === s.id).length,
-    visits: visits.filter((v) => v.specialty_id === s.id).length,
+    teachers: store.teachers().filter((t) => String(t.specialty_id) === String(s.id)).length,
+    visits: visits.filter((v) => String(v.specialty_id) === String(s.id)).length,
   })).filter((s) => s.teachers || s.visits);
 
   const latest = visits.slice(0, 8);
