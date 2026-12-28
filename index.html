@@ -337,6 +337,26 @@ table.tbl tr:last-child td{border-bottom:0}
   .bar-row { grid-template-columns: minmax(0, 1fr) 38px; }
 }
 
+/* ---------------- تحسينات الموبايل: المودال والأزرار والحقول ---------------- */
+@media (max-width: 820px) {
+  /* المودال: هيدر ثابت + جسم بيتحرك + زر الحفظ ظاهر دايمًا */
+  .modal-back { padding: 6px; align-items: flex-end; }
+  .modal { max-height: 94vh; display: flex; flex-direction: column; border-radius: 16px 16px 0 0; }
+  .modal-h { position: sticky; top: 0; background: #fff; z-index: 3; border-radius: 16px 16px 0 0; }
+  .modal-b { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .modal-b form > button[type="submit"],
+  .modal-b > button.btn-primary,
+  .modal-b .btn-row > button.btn-primary {
+    position: sticky; bottom: 0; width: 100%; margin-top: 10px;
+    box-shadow: 0 -10px 18px rgba(255,255,255,.96); z-index: 2;
+  }
+  /* منع تكبير الشاشة تلقائيًا على iOS: خط الحقول ١٦px على الأقل */
+  input, select, textarea { font-size: 16px !important; }
+  .btn, .btn-sm { min-height: 40px; }
+  .row-acts { flex-wrap: wrap; gap: 8px; }
+  /* أزرار ثابتة ميغطّيش المحتوى */
+  .page { padding-bottom: 90px; }
+}
 /* احتواء أي تجاوز أفقي داخل الحاوية */
 html, body { overflow-x: clip; }
 .wrap { overflow-x: clip; max-width: 100%; }
@@ -1265,18 +1285,77 @@ const FB_ROLE_LABELS = {
 const col = (name) => collection(db, name);
 const asRows = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
-async function loadAll() {
-  const [adm, sp, cr, sc, st, us, set, tr] = await Promise.all([
-    getDocs(col('administrations')), getDocs(col('specialties')), getDocs(col('criteria')),
-    getDocs(col('schools')), getDocs(col('teachers')), getDocs(col('users')),
-    getDocs(col('settings')), getDocs(col('terms')),
+/* ---------------------------------------------------------------------------
+   تحميل البيانات الأساسية مع كاش محلي:
+   - بيقرأ من الشبكة مرة واحدة، ويخزّن نسخة على المتصفح.
+   - لو القراءة فشلت (مثلًا خلصت حصة Firebase اليومية) بيشتغل من آخر نسخة محفوظة.
+   - لو النسخة المحفوظة حديثة (أقل من CACHE_TTL) بيستخدمها على طول ويوفّر القراءات.
+--------------------------------------------------------------------------- */
+const CACHE_TTL_MS = 10 * 60 * 1000; // ١٠ دقايق للبيانات الثابتة
+let _staleData = false;
+function _cacheKey(name) { return 'ismail.cache.' + name; }
+function _readLocal(name) {
+  try {
+    const raw = localStorage.getItem(_cacheKey(name));
+    if (!raw) return null;
+    const o = JSON.parse(raw);
+    return (o && typeof o.at === 'number') ? o : null;
+  } catch (e) { return null; }
+}
+function _writeLocal(name, data) {
+  try { localStorage.setItem(_cacheKey(name), JSON.stringify({ at: Date.now(), data })); } catch (e) { /* ممتلئ */ }
+}
+async function readColCached(name) {
+  const local = _readLocal(name);
+  if (local && (Date.now() - local.at) < CACHE_TTL_MS) return local.data;
+  try {
+    const snap = await getDocs(col(name));
+    const rows = asRows(snap);
+    _writeLocal(name, rows);
+    return rows;
+  } catch (e) {
+    if (local) { _staleData = true; return local.data; }
+    throw e;
+  }
+}
+
+async function loadAll(force = false) {
+  if (force) { try { Object.keys(localStorage).filter((k) => k.indexOf('ismail.cache.') === 0).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* ignore */ } }
+  const [adm, sp, cr, sc, st, us, tr] = await Promise.all([
+    readColCached('administrations'), readColCached('specialties'), readColCached('criteria'),
+    readColCached('schools'), readColCached('teachers'), readColCached('users'), readColCached('terms'),
   ]);
+  let settings = {};
+  const setLocal = _readLocal('settings');
+  if (setLocal && !force && (Date.now() - setLocal.at) < CACHE_TTL_MS) {
+    settings = setLocal.data;
+  } else {
+    try {
+      const set = await getDocs(col('settings'));
+      settings = Object.fromEntries(set.docs.map((d) => [d.id, d.data().value]));
+      _writeLocal('settings', settings);
+    } catch (e) {
+      settings = setLocal ? setLocal.data : {};
+      if (setLocal) _staleData = true;
+    }
+  }
   _cache = {
-    administrations: asRows(adm), specialties: asRows(sp), criteria: asRows(cr),
-    schools: asRows(sc), teachers: asRows(st), users: asRows(us), terms: asRows(tr),
-    settings: Object.fromEntries(set.docs.map((d) => [d.id, d.data().value])),
+    administrations: adm, specialties: sp, criteria: cr,
+    schools: sc, teachers: st, users: us, terms: tr, settings,
   };
+  if (_staleData) showStaleBanner();
   return _cache;
+}
+
+function showStaleBanner() {
+  if (document.getElementById('stale-banner')) return;
+  const d = document.createElement('div');
+  d.id = 'stale-banner';
+  d.className = 'no-print';
+  d.style.cssText = 'position:fixed;bottom:0;left:0;right:0;background:#8a6410;color:#fff;padding:8px 12px;font-size:12.5px;text-align:center;z-index:120;line-height:1.6';
+  d.textContent = 'النسخة دي من آخر تحميل محفوظ على الجهاز — الاتصال بقاعدة البيانات متوقف مؤقتًا (حصة القراءة). التعديلات بتتحفظ لما الاتصال يرجع.';
+  document.body.appendChild(d);
+  document.body.style.paddingBottom = '54px';
 }
 
 // توكن المستخدم الجديد بيتأخر شوية قبل ما يتربط بـ Firestore — من غيره الكتابة بتترفض
@@ -1603,13 +1682,25 @@ const store = {
 
   async loadVisits(force = false) {
     if (!force && !this.needsLoad()) return this._visits || [];
-    const snap = await getDocs(col('visits'));
-    this._visits = asRows(snap);
-    const [sc, at] = await Promise.all([getDocs(col('visit_scores')), getDocs(col('attachments'))]);
-    const scores = {};
-    asRows(sc).forEach((s) => { (scores[s.visit_id] = scores[s.visit_id] || []).push(s); });
-    this._scores = scores;
-    this._attachments = asRows(at);
+    try {
+      const snap = await getDocs(col('visits'));
+      this._visits = asRows(snap);
+      const [sc, at] = await Promise.all([getDocs(col('visit_scores')), getDocs(col('attachments'))]);
+      const scores = {};
+      asRows(sc).forEach((s) => { (scores[s.visit_id] = scores[s.visit_id] || []).push(s); });
+      this._scores = scores;
+      this._attachments = asRows(at);
+      _writeLocal('visits', { visits: this._visits, scores, attachments: this._attachments });
+    } catch (e) {
+      // حصة القراءة خلصت أو الاتصال واقف: نشتغل بآخر نسخة محفوظة على الجهاز
+      const local = _readLocal('visits');
+      if (!local) throw e;
+      _staleData = true;
+      this._visits = (local.data && local.data.visits) || [];
+      this._scores = (local.data && local.data.scores) || {};
+      this._attachments = (local.data && local.data.attachments) || [];
+      showStaleBanner();
+    }
     _loadedAt = Date.now();
     _dirty = false;
     return this._visits;
