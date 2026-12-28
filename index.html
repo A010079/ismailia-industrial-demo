@@ -533,7 +533,7 @@ window.APP_CONFIG = {
 /* ---------------------------------------------- تحديث تلقائي للنسخة
    GitHub Pages بيخزّن index.html عشر دقايق (max-age=600)، فالتحديثات بتتأخر.
    بنجيب الملف من غير كاش ونقارن رقم النسخة، ولو فيه أحدث بنعيد التحميل عليه. */
-const BUILD_ID = 'b-2026-12-29-0005';
+const BUILD_ID = 'b-2026-12-29-0015';
 (async () => {
   try {
     const r = await fetch('index.html?cb=' + Date.now(), { cache: 'no-store' });
@@ -1312,6 +1312,11 @@ const FB_ROLE_LABELS = {
 };
 
 const col = (name) => collection(db, name);
+/* اسم الموجه في الجداول بس بيتخفي عن الموجه الفني — أما صفحة المتابعة وتقرير الطباعة فبيظهر للكل */
+function supNameCell(v) {
+  if (_me && _me.role === 'supervisor') return '—';
+  return (v && v.supervisor_name) ? v.supervisor_name : '';
+}
 const asRows = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
 /* ---------------------------------------------------------------------------
@@ -1677,7 +1682,7 @@ const store = {
         school_name: (S[v.school_id] || {}).name || '',
         admin_name: (A[(S[v.school_id] || {}).administration_id] || {}).name || '',
         specialty_name: (SP[v.specialty_id] || {}).name || '',
-        supervisor_name: (_me && _me.role === 'supervisor') ? '' : ((U[v.supervisor_id] || {}).full_name || ''),
+        supervisor_name: (U[v.supervisor_id] || {}).full_name || '',
       }))
       .sort((a, b) => String(b.visit_date).localeCompare(String(a.visit_date)));
   },
@@ -2522,7 +2527,7 @@ function dashboard(ctx) {
               <td>${dateAr(v.visit_date)}<span class="tbl-sub">${v.visit_time ? timeAr(v.visit_time) + ' · ' : ''}${esc(v.visit_type || '')}</span></td>
               <td><b>${esc(v.teacher_name)}</b><span class="tbl-sub">${esc(v.specialty_name || '')}</span></td>
               <td>${esc(v.school_name)}</td>
-              <td>${esc(v.supervisor_name)}</td>
+              <td>${esc(supNameCell(v))}</td>
               <td class="num">${v.status === 'draft' ? '<span class="badge draft">مسودة</span>' : yesBadge(v.yes_count, v.total_criteria)}</td>
               <td><a class="btn btn-sm" href="#/visits/${v.id}">عرض</a></td>
             </tr>`).join('')}</tbody></table></div>`
@@ -2723,7 +2728,7 @@ function school(ctx) {
       ${visits.length ? `<div class="tbl-wrap"><table class="tbl">
         <thead><tr><th>التاريخ والوقت</th><th>المدرس</th><th>الموجه القائم بالمتابعة</th><th>النوع</th><th class="num">بنود «نعم»</th><th></th></tr></thead>
         <tbody>${visits.map((v) => `<tr>
-          <td>${dateAr(v.visit_date)}<span class="tbl-sub">${v.visit_time ? timeAr(v.visit_time) : '—'}</span></td><td>${esc(v.teacher_name)}</td><td>${esc(v.supervisor_name)}</td>
+          <td>${dateAr(v.visit_date)}<span class="tbl-sub">${v.visit_time ? timeAr(v.visit_time) : '—'}</span></td><td>${esc(v.teacher_name)}</td><td>${esc(supNameCell(v))}</td>
           <td class="muted">${esc(v.visit_type || '')}</td>
           <td class="num">${v.status === 'draft' ? '<span class="badge draft">مسودة</span>' : yesBadge(v.yes_count, v.total_criteria)}</td>
           <td><a class="btn btn-sm" href="#/visits/${v.id}">عرض</a></td></tr>`).join('')}</tbody></table></div>`
@@ -2820,7 +2825,7 @@ function teacher(ctx) {
       ${visits.length ? `<div class="tbl-wrap"><table class="tbl">
         <thead><tr><th>التاريخ والوقت</th><th>النوع</th><th>الموجه القائم بالمتابعة</th><th>الموضوع</th><th class="num">بنود «نعم»</th><th>الحالة</th><th></th></tr></thead>
         <tbody>${visits.map((v) => `<tr>
-          <td>${dateAr(v.visit_date)}<span class="tbl-sub">${v.visit_time ? timeAr(v.visit_time) : '—'}</span></td><td>${esc(v.visit_type || '')}</td><td>${esc(v.supervisor_name)}</td>
+          <td>${dateAr(v.visit_date)}<span class="tbl-sub">${v.visit_time ? timeAr(v.visit_time) : '—'}</span></td><td>${esc(v.visit_type || '')}</td><td>${esc(supNameCell(v))}</td>
           <td class="muted">${esc(v.lesson_topic || '—')}</td>
           <td class="num">${yesBadge(v.yes_count, v.total_criteria)}</td>
           <td>${v.status === 'draft' ? '<span class="badge draft">مسودة</span>' : '<span class="badge done">مكتملة</span>'}</td>
@@ -2884,7 +2889,7 @@ function visits(ctx) {
           <td><a href="#/teachers/${v.teacher_id}">${esc(v.teacher_name)}</a></td>
           <td><a href="#/schools/${v.school_id}">${esc(v.school_name)}</a><span class="tbl-sub">${esc(v.admin_name)}</span></td>
           <td>${esc(v.specialty_name || '—')}</td>
-          <td>${esc(v.supervisor_name)}</td>
+          <td>${esc(supNameCell(v))}</td>
           <td class="muted">${esc(v.visit_type || '')}</td>
           <td class="num">${v.status === 'draft' ? '—' : yesBadge(v.yes_count, v.total_criteria)}</td>
           <td>${v.status === 'draft' ? '<span class="badge draft">مسودة</span>' : '<span class="badge done">مكتملة</span>'}</td>
@@ -3767,7 +3772,7 @@ function alerts(ctx) {
         <td>${dateAr(v.visit_date)}</td>
         <td>${esc(v.teacher_name)}</td>
         <td>${esc(v.school_name)}</td>
-        <td>${esc(v.supervisor_name)}</td>
+        <td>${esc(supNameCell(v))}</td>
         <td><a class="btn btn-sm" href="#/visits/${v.id}/edit">إكمال</a></td>
       </tr>`)) : '<div class="empty"><b>مفيش مسودات قديمة</b></div>')}
 
@@ -3978,7 +3983,7 @@ function exportVisitsXlsx(rows, user) {
     'المدرسة': v.school_name || '',
     'الإدارة': v.admin_name || '',
     'التخصص': v.specialty_name || '',
-    'الموجه': (user && user.role === 'supervisor') ? '' : (v.supervisor_name || ''),
+    'الموجه': v.supervisor_name || '',
     'النوع': v.visit_type || '',
     'الحالة': v.status === 'completed' ? 'مكتملة' : 'مسودة',
     'بنود نعم': Number(v.yes_count || 0),
