@@ -1496,7 +1496,7 @@ const store = {
         school_name: (S[v.school_id] || {}).name || '',
         admin_name: (A[(S[v.school_id] || {}).administration_id] || {}).name || '',
         specialty_name: (SP[v.specialty_id] || {}).name || '',
-        supervisor_name: (U[v.supervisor_id] || {}).full_name || '',
+        supervisor_name: (_me && _me.role === 'supervisor') ? '' : ((U[v.supervisor_id] || {}).full_name || ''),
       }))
       .sort((a, b) => String(b.visit_date).localeCompare(String(a.visit_date)));
   },
@@ -3540,6 +3540,9 @@ const roleCls = (label) => {
 };
 
 function roster(ctx) {
+  if (ctx.user && ctx.user.role === 'supervisor') {
+    return { html: `<div class="card"><div class="card-b"><div class="empty"><b>الصفحة دي مش متاحة لحساب الموجه الفني</b><a href="#/">الرجوع للرئيسية</a></div></div></div>` };
+  }
   const adminFilter = ctx.query.admin || '';
   const roleFilter = ctx.query.role || '';
   const specFilter = ctx.query.specialty || '';
@@ -3691,6 +3694,9 @@ function roster(ctx) {
 /* ------------------------------------------------------------ الحسابات */
 /* ------------------------------------------------------- الموجهون حسب التخصص */
 function supervisorsView(ctx) {
+  if (ctx.user && ctx.user.role === 'supervisor') {
+    return { html: `<div class="card"><div class="card-b"><div class="empty"><b>الصفحة دي مش متاحة لحساب الموجه الفني</b><a href="#/">الرجوع للرئيسية</a></div></div></div>` };
+  }
   const users = store.users().filter((u) => u.role === 'supervisor');
   const specs = store.specialties();
   const trackChips = (u) => {
@@ -4508,8 +4514,8 @@ function shell(user, settings, navKey, bodyHtml) {
     ['#/visits', 'المتابعات', 'visits', true],
     ['#/alerts', 'التنبيهات', 'alerts', true],
     ['#/reports', 'التقارير', 'reports', true],
-    ['#/roster', 'كادر التخصص', 'roster', true],
-    ['#/supervisors', 'الموجهون', 'supervisors', true],
+    ['#/roster', 'كادر التخصص', 'roster', user.role !== 'supervisor'],
+    ['#/supervisors', 'الموجهون', 'supervisors', user.role !== 'supervisor'],
     ['#/admin/import', 'استيراد Excel', 'admin', canManageData(user)],
     ['#/admin/users', 'الإدارة', 'admin', canManageUsers(user) || canManageData(user)],
   ].filter((x) => x[3]);
@@ -4768,6 +4774,7 @@ async function render() {
     view = { html: `<div class="card"><div class="card-b"><div class="empty"><b>حصلت مشكلة</b>${esc(err.message)}</div></div></div>` };
   }
   shell(user, settings, currentNav, view.html || '');
+  if (user.role === 'supervisor') hideSupervisorCols(app.querySelector('#view') || app);
   if (view.mount) {
     try { await view.mount(app.querySelector('#view')); } catch (err) { console.error(err); toast(err.message, 'bad'); }
   }
@@ -4775,6 +4782,18 @@ async function render() {
   if (!location.hash) location.hash = '#/';
 }
 
+
+
+/* إخفاء عمود اسم الموجه من أي جدول لحساب الموجه الفني */
+function hideSupervisorCols(root) {
+  if (!root) return;
+  root.querySelectorAll('table').forEach((table) => {
+    const heads = [...table.querySelectorAll('thead th')];
+    const idx = heads.findIndex((th) => /الموجه/.test(th.textContent || ''));
+    if (idx < 0) return;
+    table.querySelectorAll('tr').forEach((tr) => { if (tr.children[idx]) tr.children[idx].remove(); });
+  });
+}
 
 /* ---------------------------------------------------- جداول الموبايل → كروت */
 function tablesToCards(root) {
