@@ -4,9 +4,18 @@
 <meta charset="utf-8">
 <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
 <meta name="googlebot" content="noindex, nofollow">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>نظام متابعة الموجهين الفنيين</title>
 <meta name="description" content="نظام متابعة الموجهين الفنيين على مدارس التعليم الصناعي — مديرية التربية والتعليم بالإسماعيلية">
+<meta name="theme-color" content="#0e4d3c">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="متابعة الموجهين">
+<meta name="application-name" content="متابعة الموجهين">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
@@ -5379,6 +5388,61 @@ else boot();
 // إتاحة الوصول من الـ console للتصحيح
 window.App = { store, render };
 
+</script>
+
+<!-- شريط حالة الاتصال + تحديث التطبيق -->
+<style>
+  #netbar{position:fixed;inset-inline:0;bottom:0;z-index:200;display:none;align-items:center;justify-content:center;
+    gap:8px;padding:9px 14px calc(9px + env(safe-area-inset-bottom,0px));background:#8a6410;color:#fff;
+    font-family:"Cairo",system-ui,sans-serif;font-size:13.5px;font-weight:600;box-shadow:0 -6px 18px rgba(0,0,0,.12)}
+  #swtoast{position:fixed;inset-inline:14px;bottom:calc(14px + env(safe-area-inset-bottom,0px));z-index:201;display:none;
+    align-items:center;gap:10px;padding:12px 14px;border-radius:14px;background:#0e4d3c;color:#fff;
+    font-family:"Cairo",system-ui,sans-serif;font-size:14px;box-shadow:0 12px 30px rgba(16,40,33,.28)}
+  #swtoast button{margin-inline-start:auto;background:#c8a24a;color:#2b2109;border:0;border-radius:10px;
+    padding:8px 14px;font-family:inherit;font-weight:700;font-size:13.5px;cursor:pointer}
+  @media (min-width:720px){ #swtoast{inset-inline:auto;left:auto;right:18px;max-width:380px} }
+</style>
+<div id="netbar" role="status">مفيش اتصال بالإنترنت — التطبيق شغال بالنسخة المحفوظة، وأي حفظ جديد محتاج نت.</div>
+<div id="swtoast" role="status"><span>فيه تحديث جديد للتطبيق</span><button type="button" id="sw-reload">تحديث دلوقتي</button></div>
+<script>
+(function () {
+  var bar = document.getElementById('netbar');
+  function net() { if (bar) bar.style.display = navigator.onLine ? 'none' : 'flex'; }
+  window.addEventListener('online', net);
+  window.addEventListener('offline', net);
+  net();
+
+  if (!('serviceWorker' in navigator)) return;
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).then(function (reg) {
+      function offer(worker) {
+        var t = document.getElementById('swtoast');
+        if (!t || !worker) return;
+        t.style.display = 'flex';
+        var btn = document.getElementById('sw-reload');
+        btn.onclick = function () {
+          t.style.display = 'none';
+          worker.postMessage({ type: 'SKIP_WAITING' });
+        };
+      }
+      if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+      reg.addEventListener('updatefound', function () {
+        var nw = reg.installing;
+        if (!nw) return;
+        nw.addEventListener('statechange', function () {
+          if (nw.state === 'installed' && navigator.serviceWorker.controller) offer(nw);
+        });
+      });
+    }).catch(function () {});
+
+    var reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (reloading) return;
+      reloading = true;
+      window.location.reload();
+    });
+  });
+})();
 </script>
 </body>
 </html>
